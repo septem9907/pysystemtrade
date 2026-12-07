@@ -1,0 +1,51 @@
+# Template: the AFTS3 entries of private/private_config.yaml (spec S6.1, S6.6)
+#
+# Copy the entries into your real private config. Placeholders only: replace the
+# /path/to/... values with your own. The IB Gateway connection (ib_ipaddress, ib_port,
+# ib_idoffset) and broker_account belong in the real file only; no values are given here.
+#
+# The pysystemtrade Parquet store, which AFTS3 also reads ('afts3 pst positions --store')
+parquet_store: /path/to/parquet
+#
+# The AFTS3 bridge supports a USD base currency only
+base_currency: USD
+#
+# Capital: the hook passes the strategy capital to AFTS3 ('--capital')
+strategy_capital_allocation:
+  function: sysproduction.strategy_code.strategy_allocation.weighted_strategy_allocation
+  strategy_weights:
+    afts3_trend_carry: 100.0
+#
+# Strategy list entry: no load_backtests, as the hook stores no backtest. The entry
+# is still needed for the backups, P&L and status reports, which list strategy_list.
+strategy_list:
+  afts3_trend_carry:
+    reporting_code:
+      function: afts3_bridge.report.report_afts3
+#
+# pysystemtrade's strategy report cannot report this strategy: it loads the most recent
+# stored backtest before calling the reporting function, and with none stored
+# dataBacktest.get_most_recent_backtest raises IndexError
+# (sysproduction/data/backtest.py:72-77), which get_strategies_report_output does not
+# catch (it catches FileNotFoundError only, sysproduction/reporting/strategies_report.py:51).
+# That would stop run_reports. To run every default report except strategy_report,
+# uncomment this block (a name with a string value runs that report with its defaults),
+# and print the AFTS3 report with: python -m afts3_bridge.report afts3_trend_carry
+#
+# reports:
+#   slippage_report: default
+#   costs_report: default
+#   roll_report: default
+#   daily_pandl_report: default
+#   reconcile_report: default
+#   trade_report: default
+#   risk_report: default
+#   status_report: default
+#   liquidity_report: default
+#   instrument_risk_report: default
+#   min_capital: default
+#   duplicate_market: default
+#   remove_markets_report: default
+#   market_monitor_report: default
+#   account_curve_report: default
+#   commission_report: default

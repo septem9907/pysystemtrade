@@ -1,0 +1,35 @@
+# Template: the AFTS3 entries of private/private_control_config.yaml (spec S6.6)
+#
+# Copy the entries into your real private control config. Placeholders only: replace
+# /path/to/afts3 with the absolute path of your AFTS3 checkout.
+#
+# run_systems calls runSystemAFTS3(data, strategy_name, **the other entries) and then
+# its run_backtest(); max_executions and frequency are used by the run process only.
+# afts3_config_filename is relative to afts3_root (AFTS3 runs with cwd=afts3_root).
+# Keep max_executions: 1. The hook closes its dataBlob (and the guard's IB connection)
+# after each run, so a second execution in the same process would be refused.
+#
+# The freshness check (shown with the hook's defaults): the expected session is the
+# last Monday to Friday whose price_date_cutoff in price_date_timezone has passed
+# (17:00 New York ends the CME Globex day of MES, ZN and NG). The hook refuses when an
+# instrument's last adjusted-price stamp is dated before that session's cutoff in this
+# machine's local time, the zone pysystemtrade stamps IB's hourly bars in. Quote the
+# cutoff: unquoted, YAML reads 17:00 as the number 1020. No holiday calendar: on an
+# exchange holiday the hook refuses until the next session's price.
+# max_price_age_business_days: 1 allows a stamp one business day older, for one run
+# after a missed cycle (the hook logs a warning); set it back to 0 after that run.
+process_configuration_methods:
+  run_systems:
+    afts3_trend_carry:
+      object: afts3_bridge.run_system_afts3.runSystemAFTS3
+      afts3_config_filename: examples/configs/pst_paper_trend_carry.yaml
+      afts3_root: /path/to/afts3
+      # timeout_seconds: 120
+      price_date_timezone: America/New_York
+      price_date_cutoff: "17:00"
+      max_price_age_business_days: 0
+      max_executions: 1
+  run_strategy_order_generator:
+    afts3_trend_carry:
+      object: sysexecution.strategies.classic_buffered_positions.orderGeneratorForBufferedPositions
+      max_executions: 1
