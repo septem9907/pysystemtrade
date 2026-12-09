@@ -9,8 +9,9 @@ connect pysystemtrade production to AFTS3 (https://github.com/septem9907/afts3, 
 - Topic branch: `feature-afts3-bridge`.
 - The changes are additive: a new top-level package `afts3_bridge/` and this file. No
   upstream file is modified.
-- The owner reviews and commits every change; nothing is pushed upstream or offered
-  as a pull request.
+- Every change is committed by the owner or at the owner's request, with the pathspec
+  form; agents never push or merge here, and nothing is pushed upstream or offered as a
+  pull request.
 - Tests: upstream's plain `pytest` does not run the bridge tests, because the
   `testpaths` in `pyproject.toml` do not include `afts3_bridge`. Run them by path from
   the checkout root: `.venv/bin/python -m pytest afts3_bridge/tests -q`. They connect
@@ -22,16 +23,16 @@ connect pysystemtrade production to AFTS3 (https://github.com/septem9907/afts3, 
 | Commit | Files | Reason |
 |---|---|---|
 | `f2b3bc78` (2026-12-07, on `feature-afts3-bridge`: "Add afts3_bridge: AFTS3 run_systems hook, paper-account guard, guarded order processes") | `AFTS3-PATCHES.md`, `afts3_bridge/__init__.py`, `afts3_bridge/check_paper_account.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/paper_guard.py`, `afts3_bridge/report.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/__init__.py`, `afts3_bridge/tests/test_freshness.py`, `afts3_bridge/tests/test_paper_guard.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py` | AFTS3 plan Tasks 13, 14, 18, 19 and 20, the sections under "Committed in f2b3bc78" below: the `run_systems` hook, the paper-account guard, the hook's freshness check, its refusal wording for optimal positions outside the AFTS3 config, and the guarded entry point for the order processes. |
+| `d01e00ca` (2026-12-09, on `feature-afts3-bridge`: "afts3_bridge: band-age refusal, one stamp zone, periodic stack-handler guard"; committed at the owner's request with the pathspec form) | `AFTS3-PATCHES.md`, `afts3_bridge/band_age.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/guarded_stack_handler.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/test_band_age.py`, `afts3_bridge/tests/test_guarded_stack_handler.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py`, `afts3_bridge/tests/test_stamp_zone.py`, `afts3_bridge/tests/test_stamp_zone_characterisation.py` | AFTS3 plan Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave, the sections under "Committed in d01e00ca" below: the stamp-zone characterisation test, the band-age refusal before order generation, one stamp zone (`price_stamp_timezone`) for the price update and the hook, and the periodic paper-account guard inside the stack handler. |
 
-## Pending
+## Committed in d01e00ca
 
-Everything in this section is uncommitted — awaiting the owner's review and commit: AFTS3 plan
-Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave. Commit it with the
-pathspec form under "Committing the bridge" below; then add a row to the table above.
+AFTS3 plan Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave, committed
+on 2026-12-09 with the pathspec form under "Committing the bridge" below.
 
 ### AFTS3 final fix wave after the whole-change review of Tasks 23a–28 (documentation only)
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d01e00ca` (2026-12-09).
 
 Reason: the whole-change review of the Stage C hardening found no code problem and a few
 documentation gaps. No code line changes.
@@ -43,7 +44,7 @@ documentation gaps. No code line changes.
 
 ### AFTS3 plan Task 27: periodic paper-account guard inside the stack handler
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d01e00ca` (2026-12-09).
 
 Reason: `run_guarded` ran the paper-account guard once, before the process, on a dataBlob of
 its own. The stack handler runs all day, through Gateway restarts and re-logins, and is the
@@ -139,7 +140,7 @@ are committed.
 
 ### AFTS3 plan Task 26: one stamp zone for the price update and the hook
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d01e00ca` (2026-12-09).
 
 Reason: pysystemtrade stamps IB's hourly bars in the local zone of the process that writes
 them (`ibPriceClient._adjust_ib_time_to_local`, pinned by Task 24's characterisation test: it
@@ -246,7 +247,7 @@ modified tracked `.py` file) until these changes are committed.
 
 ### AFTS3 plan Task 25: band-age refusal before order generation
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d01e00ca` (2026-12-09).
 
 Reason: the order generator (`orderGeneratorForBufferedPositions`) trades every
 instrument's last optimal position for the strategy, however old
@@ -331,7 +332,7 @@ committed.
 
 ### AFTS3 plan Task 24: characterisation of the stamp zone
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d01e00ca` (2026-12-09).
 
 - `afts3_bridge/tests/test_stamp_zone_characterisation.py` (new): pins how `ibPriceClient._adjust_ib_time_to_local` and `_ib_timestamp_to_datetime` stamp prices (machine-local naive time for intraday bars, daily bars unchanged, midnight daily stamp at 23:00) against the bridge's `stamp_zone()`, for Asia/Singapore, America/New_York and Europe/London. Run before any move of AFTS3's pin.
 
