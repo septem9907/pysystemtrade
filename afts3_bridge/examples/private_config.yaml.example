@@ -10,6 +10,14 @@ parquet_store: /path/to/parquet
 # The AFTS3 bridge supports a USD base currency only
 base_currency: USD
 #
+# The zone pysystemtrade stamps prices in on this machine: required, no default. Set it
+# to the IANA name of THIS machine's time zone (the example below is one; replace it):
+# 'readlink /etc/localtime' prints .../zoneinfo/<name>. pysystemtrade stamps IB's bars
+# in the local zone of the process that writes them, so the hook and
+# 'python -m afts3_bridge.run_guarded' refuse to run in any other zone (a launchd or
+# cron job in UTC, a shell with another TZ, travel). A missing or unknown name refuses.
+price_stamp_timezone: Asia/Singapore
+#
 # Capital: the hook passes the strategy capital to AFTS3 ('--capital')
 strategy_capital_allocation:
   function: sysproduction.strategy_code.strategy_allocation.weighted_strategy_allocation

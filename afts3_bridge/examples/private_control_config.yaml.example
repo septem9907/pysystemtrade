@@ -33,3 +33,16 @@ process_configuration_methods:
     afts3_trend_carry:
       object: sysexecution.strategies.classic_buffered_positions.orderGeneratorForBufferedPositions
       max_executions: 1
+  # The paper-account guard inside the stack handler (afts3_bridge.guarded_stack_handler,
+  # started by 'python -m afts3_bridge.run_guarded run_stack_handler'): it runs first in
+  # the handler's loop, on the handler's own IB connection, then every <frequency>
+  # minutes while the process is not paused (between methods, so a method running then
+  # finishes first), and before the clean-up when the process ends. This entry merges
+  # with pysystemtrade's own run_stack_handler methods; keep max_executions: -1 (every
+  # pass until the process ends). Without the entry pysystemtrade would run the method
+  # once, so the guarded stack handler refuses to start; it also refuses a frequency
+  # outside 0 to 60 minutes, and run_on_completion_only.
+  run_stack_handler:
+    afts3_paper_guard:
+      frequency: 5
+      max_executions: -1

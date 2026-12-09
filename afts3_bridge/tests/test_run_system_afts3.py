@@ -331,6 +331,17 @@ class World:
         self.stamp_zone = NEW_YORK
 
     @property
+    def stamp_zone(self):
+        return self._stamp_zone
+
+    @stamp_zone.setter
+    def stamp_zone(self, zone):
+        # Set up as on a machine whose processes all run in the zone price_stamp_timezone
+        # names; a test of a mismatch sets the config's value after the zone
+        self._stamp_zone = zone
+        self.data.config.price_stamp_timezone = getattr(zone, "key", None)
+
+    @property
     def strategy_directory(self) -> Path:
         return self.backtests / STRATEGY
 
@@ -1194,6 +1205,181 @@ def test_hook_reads_the_clock_in_the_configured_zone_and_cutoff(
         assert_refused(world, AFTS3TargetsError, timezone, cutoff, **config)
 
 
+# The stamp-zone check: price_stamp_timezone in the private config names the zone every
+# pysystemtrade process on this machine runs in, so the price update and the hook date
+# the same bar alike
+STAMP_ZONE_REFUSED = "Stamp-zone check refused: "
+# UTC-5 all year: New York's offset in winter, an hour off it in summer
+PANAMA = zoneinfo.ZoneInfo("America/Panama")
+
+
+class OffAtFridayStamp(datetime.tzinfo):
+    """
+    New York's offsets, except an hour behind from 02:00 to 04:00 UTC on 31 October
+    2026, around Friday's 23:00 daily bar (03:00 UTC). The check at the time now (the
+    time now and 00:00 UTC of every day for 400 days either side) cannot see it, so
+    only the check at the last stamps can; real zones can differ like this for hours
+    around a daylight-saving change
+    """
+
+    START = datetime.datetime(2026, 10, 31, 2, 0)
+    END = datetime.datetime(2026, 10, 31, 4, 0)
+
+    def fromutc(self, dt):
+        utc = dt.replace(tzinfo=None)
+        offset = utc.replace(tzinfo=datetime.timezone.utc).astimezone(NEW_YORK)
+        offset = offset.utcoffset()
+        if self.START <= utc < self.END:
+            offset -= datetime.timedelta(hours=1)
+        # A fixed zone, so the converted time reports this offset
+        return (utc + offset).replace(tzinfo=datetime.timezone(offset, "OFF"))
+
+    def utcoffset(self, dt):
+        return NEW_YORK.utcoffset(dt)
+
+    def dst(self, dt):
+        return NEW_YORK.dst(dt)
+
+    def tzname(self, dt):
+        return "OFF"
+
+
+@pytest.mark.parametrize(
+    "configured, fragment",
+    [
+        (KeyError, "price_stamp_timezone is not set in the private config"),
+        (None, "price_stamp_timezone is not set in the private config"),
+        (
+            "America/NewYork",
+            "price_stamp_timezone 'America/NewYork' is not a known time zone",
+        ),
+        (8, "price_stamp_timezone 8 is not a known time zone"),
+    ],
+    ids=["missing", "empty", "unknown", "a_number"],
+)
+def test_hook_refuses_a_missing_or_unknown_stamp_timezone_before_afts3_runs(
+    world, configured, fragment
+):
+    if configured is KeyError:
+        del world.data.config.price_stamp_timezone
+    else:
+        world.data.config.price_stamp_timezone = configured
+    critical = assert_refused(
+        world, AFTS3TargetsError, STAMP_ZONE_REFUSED, fragment, "TZ="
+    )
+    # Checked with the freshness keys: after the guard and the capital, and AFTS3
+    # never started
+    assert world.data.calls == ["guard", "capital"]
+    assert world.afts3.calls == []
+    assert "targets file: not kept" in critical
+
+
+@pytest.mark.parametrize(
+    "local_zone",
+    [SINGAPORE, zoneinfo.ZoneInfo("UTC"), zoneinfo.ZoneInfo("Europe/London")],
+    ids=["singapore", "utc", "london"],
+)
+def test_hook_refuses_a_local_zone_other_than_the_stamp_timezone_before_afts3_runs(
+    world, local_zone
+):
+    # The store was stamped in New York time; this process runs in another zone
+    # (launchd or cron in UTC, a shell's TZ, travel)
+    world.stamp_zone = local_zone
+    world.data.config.price_stamp_timezone = "America/New_York"
+    assert_refused(
+        world,
+        AFTS3TargetsError,
+        STAMP_ZONE_REFUSED,
+        "the process's local time zone is not price_stamp_timezone 'America/New_York'",
+        # The time now, first of the instants checked
+        "at 2026-12-04 22:35:12 UTC the process's local zone is",
+        "and America/New_York is UTC-0500 (EST)",
+        "offsets differ at 802 of 802 instants checked",
+    )
+    assert world.data.calls == ["guard", "capital"]
+    assert world.afts3.calls == []
+
+
+def test_hook_refuses_other_daylight_saving_rules_before_afts3_runs(world):
+    # Panama has New York's offset at the time now, in December, but not in New
+    # York's summers within 400 days: refused before AFTS3 runs
+    world.stamp_zone = PANAMA
+    world.data.config.price_stamp_timezone = "America/New_York"
+    assert_refused(
+        world,
+        AFTS3TargetsError,
+        STAMP_ZONE_REFUSED,
+        "the process's local time zone is not price_stamp_timezone 'America/New_York': "
+        "at 2025-10-30 00:00:00 UTC the process's local zone is UTC-0500 (EST) and "
+        "America/New_York is UTC-0400 (EDT); offsets differ at 480 of 802 instants "
+        "checked",
+    )
+    assert world.data.calls == ["guard", "capital"]
+    assert world.afts3.calls == []
+
+
+@pytest.mark.parametrize("stale_code", INSTRUMENTS)
+@pytest.mark.parametrize(
+    "local_zone, accepted",
+    [(NEW_YORK, True), (OffAtFridayStamp(), False)],
+    ids=["ny", "off_at_friday_stamp"],
+)
+def test_hook_checks_the_zone_at_each_last_stamp(
+    world, stale_code, local_zone, accepted
+):
+    # Monday 2 November 2026, 19:00 in New York. The process's zone agrees with New
+    # York at the time now and every midnight checked with it, not at Friday's 23:00
+    # stamp. One instrument's store ends on Friday; the one-run override accepts it,
+    # so only the zone check at that instrument's stamp can refuse
+    world.now = new_york_time("2026-11-02", 19)
+    world.stamp_zone = local_zone
+    world.data.config.price_stamp_timezone = "America/New_York"
+    friday = store_through(world, "2026-10-30", NEW_YORK)
+    friday_prices = world.data.adjusted_prices[stale_code]
+    doc = store_through(world, "2026-11-02", NEW_YORK)
+    world.data.adjusted_prices[stale_code] = friday_prices
+    doc["instruments"][stale_code] = friday["instruments"][stale_code]
+    world.set_doc(doc)
+    if accepted:
+        world.hook(max_price_age_business_days=1).run_backtest()
+        assert len(world.data.written) == 3
+        return
+
+    critical = assert_refused(
+        world,
+        AFTS3TargetsError,
+        STAMP_ZONE_REFUSED,
+        "the process's local time zone is not price_stamp_timezone 'America/New_York'",
+        # Friday's daily bar, 23:00 New York daylight time, read in that zone
+        "at 2026-10-31 03:00:00 UTC the process's local zone is UTC-0500 (OFF) and "
+        "America/New_York is UTC-0400 (EDT); offsets differ at 1 of 2 instants checked",
+        "the last adjusted-price stamps, read in price_stamp_timezone: ",
+        "%s 2026-10-30 23:00:00" % stale_code,
+        max_price_age_business_days=1,
+    )
+    # Neither the time now nor Monday's stamps (both 3 November in UTC) differ
+    assert "2026-11-03" not in critical
+    # Refused after AFTS3 ran, before the file was kept
+    assert world.data.calls == ["guard", "capital", "afts3"]
+    assert "targets file: not kept" in critical
+
+
+def test_hook_refuses_a_last_stamp_with_a_zone(world):
+    # pysystemtrade stores stamps without a zone; one with a zone cannot be read in
+    # price_stamp_timezone
+    zoned = adjusted_prices({"2026-12-02 21:00": 100.0, "2026-12-04 21:00": 110.5})
+    zoned.index = zoned.index.tz_localize("UTC")
+    world.data.adjusted_prices["US10"] = zoned
+    assert_refused(
+        world,
+        AFTS3TargetsError,
+        STAMP_ZONE_REFUSED,
+        "US10: the price stamp Timestamp('2026-12-04 21:00:00+0000', tz='UTC') is not "
+        "a time without a zone",
+    )
+    assert world.data.calls == ["guard", "capital", "afts3"]
+
+
 def test_hook_with_the_real_guard_and_a_confirmed_rule_writes(world, monkeypatch):
     monkeypatch.setattr(
         run_system_afts3, "require_paper_account", paper_guard.require_paper_account
@@ -1431,6 +1617,11 @@ def test_examples_configure_the_hook_without_secrets(world):
     assert private["base_currency"] == "USD"
     assert STRATEGY in private["strategy_capital_allocation"]["strategy_weights"]
     assert "strategy_report" in private_text  # the commented reports block
+    # The stamp zone: an example IANA name, which the owner replaces with the machine's
+    zone_name = private["price_stamp_timezone"]
+    assert isinstance(zone_name, str)
+    assert zoneinfo.ZoneInfo(zone_name).key == zone_name
+    assert "readlink /etc/localtime" in private_text
 
     for secret_key in ("ib_ipaddress", "ib_port", "ib_idoffset", "broker_account"):
         assert secret_key not in private

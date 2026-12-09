@@ -9,10 +9,15 @@ afts3_bridge/examples). run_backtest:
 2. strategy capital and base currency, as runSystemClassic gets them (USD only);
 3. the AFTS3 config's instruments; pysystemtrade must hold no optimal position for
    this strategy outside them, since the order generator trades every one it holds;
+   with the freshness keys, the stamp zone: price_stamp_timezone in the private
+   config must name a known zone with the process's local UTC offset at the time now
+   and at 00:00 UTC of every day 400 days either side;
 4. 'afts3 pst positions' in the AFTS3 checkout, writing a targets file;
 5. the file is checked against pysystemtrade's own data: the strategy's instruments,
    each price date and price equal to the latest daily adjusted price, the capital,
-   and the SHA-256 of the config; then each instrument's last adjusted-price stamp
+   and the SHA-256 of the config; then the stamp zone again, at each instrument's last
+   adjusted-price stamp read in price_stamp_timezone, so a stamp from the other side
+   of a daylight-saving change is checked at its own offset; then each last stamp
    against the wall clock, which catches a store stale for every instrument
    (price_date_timezone, price_date_cutoff, max_price_age_business_days);
 6. the file is kept in the strategy's backtest directory (audit trail);
@@ -33,6 +38,7 @@ import shlex
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -41,6 +47,7 @@ from dateutil import tz
 from syscore.exceptions import missingData
 from syscore.fileutils import get_resolved_pathname
 from syscore.pandas.frequency import resample_prices_to_business_day_index
+from sysdata.config.configdata import Config
 from sysdata.data_blob import dataBlob
 from sysobjects.production.optimal_positions import bufferedOptimalPositions
 from sysobjects.production.tradeable_object import instrumentStrategy
@@ -57,6 +64,7 @@ from sysproduction.data.prices import diagPrices
 from afts3_bridge.paper_guard import PaperAccountError, require_paper_account
 from afts3_bridge.targets import (
     BASE_CURRENCY,
+    PRICE_STAMP_TIMEZONE,
     AFTS3TargetsError,
     audit_file_name,
     business_days,
@@ -70,9 +78,13 @@ from afts3_bridge.targets import (
     partial_audit_file_name,
     price_date_cutoff_time,
     price_date_zone,
-    read_strategy_config,
+    read_hook_strategy_config,
     read_targets_file,
     run_targets_command,
+    stamp_instants,
+    stamp_zone_check_instants,
+    stamp_zone_problem,
+    stamp_zone_refusal,
     targets_command,
     validate_targets_for_strategy,
 )
@@ -105,11 +117,13 @@ class runSystemAFTS3(object):
         self.max_price_age_business_days = max_price_age_business_days
         self._written = []
         self._audit_filename = None
+        self._price_stamp_timezone = None
 
     ## DO NOT CHANGE THE NAME OF THIS FUNCTION; run_systems CALLS IT
     def run_backtest(self):
         self._written = []
         self._audit_filename = None
+        self._price_stamp_timezone = None
         try:
             self._run_backtest()
         except PaperAccountError:
@@ -242,6 +256,11 @@ class runSystemAFTS3(object):
         price_date_zone(self.price_date_timezone)
         price_date_cutoff_time(self.price_date_cutoff)
         max_age = max_price_age(self.max_price_age_business_days)
+        # The process's zone against price_stamp_timezone at the time now and the
+        # days around it; again at the last stamps once they are read
+        self._price_stamp_timezone = require_stamp_zone(
+            lambda: self.data.config, stamp_zone_check_instants(utc_now())
+        )
         if max_age > 0:
             # on every run, so an override left in place is seen on fresh days too,
             # before it passes stale prices on a day the update is missed
@@ -256,6 +275,7 @@ class runSystemAFTS3(object):
         return max_age
 
     def _check_prices_fresh(self, last_stamps: dict, max_age: int):
+        self._check_stamp_zone_at_stamps(last_stamps)
         # The date and price checks compare the file with the store AFTS3 read, so
         # only the clock shows a store that is stale for every instrument
         now = utc_now()
@@ -312,15 +332,34 @@ class runSystemAFTS3(object):
                 % (self.strategy_name, max_age, ", ".join(old), basis)
             )
 
-    def _get_strategy_config(self):
-        # uv run --project keeps the caller's working directory, so AFTS3 runs with
-        # cwd=afts3_root and that must not depend on where pysystemtrade runs
-        if not Path(self.afts3_root).is_absolute():
+    def _check_stamp_zone_at_stamps(self, last_stamps: dict):
+        # Each stamp read in price_stamp_timezone: a stamp from the other side of a
+        # daylight-saving change is checked at its own offset, not the time now's
+        timezone = self._price_stamp_timezone
+        instants = []
+        for instrument_code, stamp in sorted(last_stamps.items()):
+            try:
+                instants += stamp_instants(stamp, timezone)
+            except AFTS3TargetsError as e:
+                raise AFTS3TargetsError(
+                    stamp_zone_refusal("%s: %s" % (instrument_code, e))
+                ) from e
+        problem = stamp_zone_problem(timezone, stamp_zone(), instants)
+        if problem is not None:
             raise AFTS3TargetsError(
-                "afts3_root %r is not an absolute path" % self.afts3_root
+                "%s (checked at the last adjusted-price stamps, read in "
+                "price_stamp_timezone: %s)"
+                % (
+                    problem,
+                    ", ".join(
+                        "%s %s" % (code, stamp)
+                        for code, stamp in sorted(last_stamps.items())
+                    ),
+                )
             )
 
-        return read_strategy_config(self.afts3_root, self.afts3_config_filename)
+    def _get_strategy_config(self):
+        return read_hook_strategy_config(self.afts3_root, self.afts3_config_filename)
 
     def _check_no_optimal_positions_outside(
         self, data_optimal_positions: dataOptimalPositions, instruments: list[str]
@@ -460,6 +499,47 @@ def stamp_zone() -> datetime.tzinfo:
     # The zone pysystemtrade's IB client stamps intraday bars in before it strips the
     # zone (_adjust_ib_time_to_local); a function of its own so tests can set it
     return tz.tzlocal()
+
+
+def configured_price_stamp_timezone(config: Config):
+    # None when the key is missing: pysystemtrade's defaults have none, so it must be
+    # set in the private config
+    try:
+        return config.get_element(PRICE_STAMP_TIMEZONE)
+    except missingData:
+        return None
+
+
+def require_stamp_zone(
+    get_config: Callable[[], Config], instants: Sequence[datetime.datetime]
+) -> str:
+    """
+    The private config's price_stamp_timezone, once the process's local zone
+    (stamp_zone) has its UTC offset at every one of instants (aware). Raises
+    AFTS3TargetsError with the stamp-zone check's refusal otherwise, and when the
+    config or the local zone cannot be read
+    """
+    try:
+        configured = configured_price_stamp_timezone(get_config())
+    except Exception as e:
+        problem = stamp_zone_refusal(
+            "could not read %s from pysystemtrade's config (%s: %s)"
+            % (PRICE_STAMP_TIMEZONE, type(e).__name__, e)
+        )
+        raise AFTS3TargetsError(problem) from e
+    try:
+        local_zone = stamp_zone()
+    except Exception as e:
+        problem = stamp_zone_refusal(
+            "could not read the process's local zone (%s: %s)" % (type(e).__name__, e)
+        )
+        raise AFTS3TargetsError(problem) from e
+
+    problem = stamp_zone_problem(configured, local_zone, instants)
+    if problem is not None:
+        raise AFTS3TargetsError(problem)
+
+    return configured
 
 
 def stamp_zone_name(

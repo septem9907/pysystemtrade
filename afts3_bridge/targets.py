@@ -38,9 +38,24 @@ AUDIT_FILE_SUFFIX = "_afts3_targets.json"
 PARTIAL_AUDIT_FILE_SUFFIX = "_afts3_targets.partial.json"
 PRICE_RELATIVE_TOLERANCE = 1e-9
 STDERR_TAIL_LINES = 20
+# The private-config key naming the zone pysystemtrade stamps prices in on this machine
+PRICE_STAMP_TIMEZONE = "price_stamp_timezone"
+# A process's zone is checked at the time now and at 00:00 UTC of every day this many
+# days either side, so other daylight-saving rules are seen whatever the season
+STAMP_ZONE_CHECK_DAYS = 400
+STAMP_ZONE_WHAT_TO_DO = (
+    "pysystemtrade stamps IB's bars in the local time zone of the process that writes "
+    "them, and the bridge reads the stamps in its own, so every pysystemtrade process "
+    "on this machine must run in the zone price_stamp_timezone names: start it with "
+    "TZ unset on a machine set to that zone, or with TZ=<that zone>. Change "
+    "price_stamp_timezone only when the machine's own zone changes for good, and ask "
+    "first: the stamps already stored are in the old zone. See 'The stamp zone' in the "
+    "AFTS3 runbook docs/runbooks/pst-daily-cycle.md"
+)
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CUTOFF = re.compile(r"[0-9]{2}:[0-9]{2}")
+_UTC_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
 
 
 class AFTS3TargetsError(Exception):
@@ -138,6 +153,21 @@ def read_targets_file(path) -> dict:
     return doc
 
 
+def read_hook_strategy_config(
+    afts3_root: str, afts3_config_filename: str
+) -> strategyConfigFile:
+    """
+    The AFTS3 config the hook runs AFTS3 with, as read_strategy_config reads it, once
+    afts3_root is known to be absolute
+    """
+    # uv run --project keeps the caller's working directory, so AFTS3 runs with
+    # cwd=afts3_root and that must not depend on where pysystemtrade runs
+    if not Path(afts3_root).is_absolute():
+        raise AFTS3TargetsError("afts3_root %r is not an absolute path" % (afts3_root,))
+
+    return read_strategy_config(afts3_root, afts3_config_filename)
+
+
 def read_strategy_config(
     afts3_root: str, afts3_config_filename: str
 ) -> strategyConfigFile:
@@ -231,16 +261,193 @@ def check_targets_prices(doc: dict, latest_prices: dict) -> None:
 
 
 def price_date_zone(timezone: str) -> zoneinfo.ZoneInfo:
+    zone = _known_zone(timezone)
+    if zone is None:
+        raise AFTS3TargetsError(
+            "price_date_timezone %r is not a known time zone (an IANA name such as "
+            "'America/New_York')" % (timezone,)
+        )
+
+    return zone
+
+
+def price_stamp_zone(timezone: str) -> zoneinfo.ZoneInfo:
+    zone = _known_zone(timezone)
+    if zone is None:
+        raise AFTS3TargetsError(
+            "price_stamp_timezone %r is not a known time zone (an IANA name, the "
+            "machine's own zone, such as 'Asia/Singapore')" % (timezone,)
+        )
+
+    return zone
+
+
+def _known_zone(timezone) -> zoneinfo.ZoneInfo | None:
     try:
         if not isinstance(timezone, str):
             raise ValueError
         return zoneinfo.ZoneInfo(timezone)
     except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
         # OSError: a key naming a directory of the time zone database, eg 'America'
+        return None
+
+
+def stamp_zone_problem(configured, local_zone, instants) -> str | None:
+    """
+    Why a pysystemtrade process must not write or read price stamps: the private
+    config's price_stamp_timezone (configured; None when it is not set) is not a known
+    time zone, or its UTC offset differs from the process's local zone (local_zone, as
+    run_system_afts3.stamp_zone reads it) at any of instants (aware). None when the
+    offsets agree at every one. Two zones that agree at an instant stamp a bar of that
+    instant alike, so only the offsets are compared
+    """
+    reason = _stamp_zone_reason(configured, local_zone, instants)
+    if reason is None:
+        return None
+
+    return stamp_zone_refusal(reason)
+
+
+def stamp_zone_refusal(reason: str) -> str:
+    return "Stamp-zone check refused: %s. %s" % (reason, STAMP_ZONE_WHAT_TO_DO)
+
+
+def _stamp_zone_reason(configured, local_zone, instants) -> str | None:
+    if configured is None:
+        return "price_stamp_timezone is not set in the private config"
+    try:
+        zone = price_stamp_zone(configured)
+    except AFTS3TargetsError as e:
+        return str(e)
+    if not isinstance(local_zone, datetime.tzinfo):
+        return "the process's local zone %r is not a time zone" % (local_zone,)
+
+    try:
+        instants = list(instants)
+    except TypeError:
+        instants = []
+    if len(instants) == 0:
+        return "no time to compare the zones at"
+
+    checked = set()
+    first_difference = None
+    differing = 0
+    for instant in instants:
+        if not _is_aware(instant):
+            return "the time %r has no time zone" % (instant,)
+        at = repr(instant)
+        try:
+            in_utc = instant.astimezone(datetime.timezone.utc)
+            at = in_utc.strftime(_UTC_FORMAT)
+            if in_utc in checked:
+                continue
+            checked.add(in_utc)
+            in_local_zone = instant.astimezone(local_zone)
+            in_configured_zone = instant.astimezone(zone)
+            local_offset = in_local_zone.utcoffset()
+            configured_offset = in_configured_zone.utcoffset()
+            if local_offset is None or configured_offset is None:
+                raise ValueError("no UTC offset")
+        except Exception as e:
+            return "could not compare the UTC offsets at %s (%s: %s)" % (
+                at,
+                type(e).__name__,
+                e,
+            )
+        if local_offset != configured_offset:
+            differing += 1
+            if first_difference is None:
+                first_difference = (
+                    "at %s the process's local zone is UTC%s (%s) and %s is UTC%s (%s)"
+                    % (
+                        at,
+                        in_local_zone.strftime("%z"),
+                        in_local_zone.tzname(),
+                        configured,
+                        in_configured_zone.strftime("%z"),
+                        in_configured_zone.tzname(),
+                    )
+                )
+
+    if differing == 0:
+        return None
+
+    # The first instant only: a window of hundreds of days would bury the reason
+    return (
+        "the process's local time zone is not price_stamp_timezone %r: %s; offsets "
+        "differ at %d of %d instants checked"
+        % (configured, first_difference, differing, len(checked))
+    )
+
+
+def stamp_zone_check_instants(now: datetime.datetime) -> list[datetime.datetime]:
+    """
+    The instants a process's zone is checked at against price_stamp_timezone: the time
+    now (aware), then 00:00 UTC of every day from STAMP_ZONE_CHECK_DAYS days before its
+    UTC date to as many after. A zone with the key's offset today but other
+    daylight-saving rules differs at some of them, whatever the season
+    """
+    if not _is_aware(now):
         raise AFTS3TargetsError(
-            "price_date_timezone %r is not a known time zone (an IANA name such as "
-            "'America/New_York')" % (timezone,)
-        ) from None
+            stamp_zone_refusal("the time now %r has no time zone" % (now,))
+        )
+    try:
+        today = now.astimezone(datetime.timezone.utc).date()
+        midnights = [
+            datetime.datetime.combine(
+                today + datetime.timedelta(days=days),
+                datetime.time(0),
+                tzinfo=datetime.timezone.utc,
+            )
+            for days in range(-STAMP_ZONE_CHECK_DAYS, STAMP_ZONE_CHECK_DAYS + 1)
+        ]
+    except (OverflowError, ValueError) as e:
+        raise AFTS3TargetsError(
+            stamp_zone_refusal(
+                "could not list the days around the time now %r (%s: %s)"
+                % (now, type(e).__name__, e)
+            )
+        ) from e
+
+    return [now] + [midnight for midnight in midnights if midnight != now]
+
+
+def _is_aware(instant) -> bool:
+    # pandas' NaT is a datetime whose utcoffset raises
+    if not isinstance(instant, datetime.datetime):
+        return False
+    try:
+        return isinstance(instant.utcoffset(), datetime.timedelta)
+    except ValueError:
+        return False
+
+
+def stamp_instants(stamp, timezone: str) -> list[datetime.datetime]:
+    """
+    The instants (UTC) a price stamp as pysystemtrade stores it, a time without a zone,
+    stands for when read in timezone: one, or two for a time a daylight-saving change
+    there repeats or skips
+    """
+    zone = price_stamp_zone(timezone)
+    if (
+        not isinstance(stamp, datetime.datetime)
+        or stamp != stamp
+        or stamp.tzinfo is not None
+    ):
+        # stamp != stamp: pandas' NaT
+        raise AFTS3TargetsError(
+            "the price stamp %r is not a time without a zone, as pysystemtrade stores "
+            "it" % (stamp,)
+        )
+    if hasattr(stamp, "to_pydatetime"):
+        stamp = stamp.to_pydatetime(warn=False)
+
+    return sorted(
+        {
+            stamp.replace(tzinfo=zone, fold=fold).astimezone(datetime.timezone.utc)
+            for fold in (0, 1)
+        }
+    )
 
 
 def price_date_cutoff_time(cutoff: str) -> datetime.time:
