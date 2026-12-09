@@ -25,6 +25,10 @@ restats
 # venv
 env/
 venv/
+.venv/
 
 # libreoffice
 .~lock.*
+
+# notebooks
+notebooks/
