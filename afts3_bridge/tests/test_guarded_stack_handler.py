@@ -820,6 +820,7 @@ def test_run_guarded_exits_non_zero_after_a_refused_day(make_world, monkeypatch)
             ["run_stack_handler"],
             data_factory=lambda: start_guard,
             band_age_data_factory=no_band_age_check,
+            position_data_factory=no_position_check,
             config_factory=lambda: Config(
                 dict(price_stamp_timezone="America/New_York")
             ),
@@ -831,6 +832,10 @@ def test_run_guarded_exits_non_zero_after_a_refused_day(make_world, monkeypatch)
 
 def no_band_age_check():
     raise AssertionError("the stack handler is not checked for band age")
+
+
+def no_position_check():
+    raise AssertionError("the stack handler's positions are not checked")
 
 
 # The guard's schedule

@@ -25,6 +25,122 @@ connect pysystemtrade production to AFTS3 (https://github.com/septem9907/afts3, 
 | `f2b3bc78` (2026-12-07, on `feature-afts3-bridge`: "Add afts3_bridge: AFTS3 run_systems hook, paper-account guard, guarded order processes") | `AFTS3-PATCHES.md`, `afts3_bridge/__init__.py`, `afts3_bridge/check_paper_account.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/paper_guard.py`, `afts3_bridge/report.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/__init__.py`, `afts3_bridge/tests/test_freshness.py`, `afts3_bridge/tests/test_paper_guard.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py` | AFTS3 plan Tasks 13, 14, 18, 19 and 20, the sections under "Committed in f2b3bc78" below: the `run_systems` hook, the paper-account guard, the hook's freshness check, its refusal wording for optimal positions outside the AFTS3 config, and the guarded entry point for the order processes. |
 | `d01e00ca` (2026-12-09, on `feature-afts3-bridge`: "afts3_bridge: band-age refusal, one stamp zone, periodic stack-handler guard"; committed at the owner's request with the pathspec form) | `AFTS3-PATCHES.md`, `afts3_bridge/band_age.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/guarded_stack_handler.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/test_band_age.py`, `afts3_bridge/tests/test_guarded_stack_handler.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py`, `afts3_bridge/tests/test_stamp_zone.py`, `afts3_bridge/tests/test_stamp_zone_characterisation.py` | AFTS3 plan Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave, the sections under "Committed in d01e00ca" below: the stamp-zone characterisation test, the band-age refusal before order generation, one stamp zone (`price_stamp_timezone`) for the price update and the hook, and the periodic paper-account guard inside the stack handler. |
 
+## Pending
+
+Everything in this section is uncommitted — awaiting the owner's review and commit: AFTS3 plan
+Task 30. Commit it with the pathspec form under "Committing the bridge" below; then add a row to
+the table above.
+
+### AFTS3 plan Task 30: position check before order generation
+
+Status: uncommitted — awaiting the owner's review and commit.
+
+Reason: the order generator trades the difference between a band and the recorded strategy
+position, and pysystemtrade can take a wrong position for a right one without an error. The
+Parquet position classes turn any read error into `missingData`
+(`sysdata/parquet/parquet_historic_strategy_positions.py:72-73`,
+`parquet_historic_contract_positions.py:62-63`), and the current position of missing data is 0
+(`sysdata/production/historic_strategy_positions.py:38-39`, `historic_contract_positions.py:31-32`):
+a file of 7 contracts cut in half reads as 0, and the order generator would trade up to the band
+from 0, on top of the 7. A fill stamped before the last recorded one, as in the hour a clock change
+repeats, is lost: the contract's record raises (`historic_contract_positions.py:189-194`), and the
+strategy's update logs the error and drops the fill (`historic_strategy_positions.py:61-65`). When
+only one record has the fill, the two disagree. pysystemtrade can compare them, but its check for it
+in the stack handler (`check_internal_position_break`,
+`sysexecution/stack_handler/checks.py:18-27`) is never called, and the reconcile report, which prints
+the comparison, stops nothing. When neither has it, they agree (Residuals). `python -m
+afts3_bridge.run_guarded` now runs a position check for `update_strategy_orders` and
+`run_strategy_order_generator`, after the band-age check passes and before the process is resolved;
+`run_stack_handler` and `update_historical_prices` are not checked.
+
+1. The check runs on a `dataBlob` of its own (log name `AFTS3-Position-Check`), closed whatever the
+   verdict. It reads the Parquet store; `diagPositions`, through which the two records are compared,
+   also adds `mongoRollStateData` (MongoDB), which the check does not read.
+2. First every file of the `strategy_positions` and `contract_positions` collections, its
+   instrument traded or not, through `ParquetAccess`, past the position classes that turn an error
+   into 0. Refused, each named by its key and collection:
+   - a name pysystemtrade does not read back as that file: `ParquetAccess` lists a file under its
+     name up to the first dot (`syscore/fileutils.py:294-299`), and the position classes make the
+     name again from the strategy and instrument, or the contract (`US10#202703` is read from
+     `US10#20270300`), so the position in the file counts as none;
+   - a file that does not open;
+   - columns other than the one, `position`, that pysystemtrade writes: it reads the first column
+     whatever that holds;
+   - no rows: pysystemtrade deletes a file with its last row, so it writes none;
+   - a last row that is not dated after all the others: pysystemtrade takes the last row, not the
+     latest date;
+   - a last row dated after the time now (`run_system_afts3.utc_now()` in `stamp_zone()`, read after
+     each file) or in a time zone: pysystemtrade records a fill only with a naive local stamp later
+     than the last one, so the next fill would be lost;
+   - a last value that is not a whole number: NaN, an infinity, a bool, text, a fraction.
+
+   The history above the last row is not judged (an old NaN, two rows out of order): the order
+   generator reads the last row only. A last row of 0, which pysystemtrade keeps for a closed
+   instrument and a rolled contract, passes. The folders are listed directly: pysystemtrade's list
+   of a folder that cannot be read is empty, without an error.
+3. Then, only when every file is good,
+   `diagPositions(data).get_list_of_breaks_between_contract_and_strategy_positions()`: for each
+   instrument, the sum over the strategies against the sum over the contracts. Every instrument
+   that disagrees is named with both sums.
+4. A refusal prints `FAIL: Position check refused: …` (one line; the reason ends with what to do: run
+   no further step, set a running stack handler to Pause and not to STOP, keep every position file,
+   compare with the Gateway's positions, ask; AFTS3 runbook step 9), is logged as critical once, exits 1 and starts nothing. An error while checking refuses too, also
+   one the check itself does not catch; a `dataBlob` that cannot be set up prints `FAIL: could not
+   set up pysystemtrade's data for the position check (…)`, with one critical. A failed close prints
+   a warning and keeps the verdict.
+5. On a pass the PASS line for the two processes reads `PASS: the local time zone matches
+   price_stamp_timezone <zone>, the Gateway session is on paper accounts only, no AFTS3 band is
+   older than its session's cutoff, every position file can be read and strategy and contract
+   positions agree; starting <process>`. No position file at all passes, as on the first cycle, and
+   the line then ends `… no AFTS3 band is older than its session's cutoff and there is no position
+   file yet (first cycle); starting <process>`, so that lost position folders do not read like a good
+   check.
+
+Residuals:
+
+- The check compares pysystemtrade's two records with each other, not with the Gateway, so an error
+  both share passes: the files of an instrument gone from both collections, the same wrong fill in
+  both, and the ordinary lost fill. Measured with pysystemtrade's `stackHandlerForFills`: a fill is
+  stored on the contract order, then written to the contract's record, then to the strategy's
+  (`sysexecution/stack_handler/fills.py:157-182`). In the hour a clock change repeats, a fill of a
+  contract whose own last stamp is later raises in the contract's record and ends the stack handler
+  before the strategy's is tried. From a position of 1 and a fill of 3 both records stay at 1 while 4
+  are held. The check refuses while the clock is behind that stamp and passes after it. If the
+  handler is started again after the hour the strategy becomes 4 and the check refuses; if it is
+  started again inside the hour, both lose the fill for good. It shows only against the Gateway: the
+  handler's `Break for …`, which locks the instrument, or pysystemtrade's reconcile report. A fill of
+  another contract in that hour is recorded for the contract only, and refused.
+- Two errors that cancel in one sum pass.
+- The check runs when the process starts, like the band-age check, so a file damaged between the
+  launch of `run_strategy_order_generator` and its trade is not seen (a check at trade time is a
+  Stage D item).
+- A roll traded leg by leg disagrees after its first leg. If the second is not filled before the
+  handler's end-of-day clean-up, pysystemtrade does not create it again
+  (`sysexecution/stack_handler/roll_orders.py:34-40, 94-98`): the refusal stays until the position is
+  corrected by hand.
+- A stack handler that is still running can cause a refusal that is gone a moment later (the
+  contract's record is written just before the strategy's, and files are written in place).
+- STOP on a running handler, and its stop time, run `safe_stack_removal`, which processes the waiting
+  fills into the records (`sysexecution/stack_handler/stack_handler.py:23-47`). Measured, position 1
+  and a fill of 3 waiting: with the last row after the time now both records stay at 1 and the check
+  passes after the hour (Pause, then Go after that time, records 4 in both); with the strategy file
+  damaged, the file is replaced by a readable one that holds only 3. So the reason and the runbook say
+  Pause, never STOP. Nothing in the bridge enforces it.
+- The stack handler's rolls read the contract positions without the check.
+
+| File | Change |
+|---|---|
+| `afts3_bridge/position_integrity.py` | New: `position_files(data) -> list[str]`, `unreadable_position_files(data) -> list[str]`, `position_integrity_problem(data) -> str \| None`; constants `POSITION_COLLECTIONS`, `POSITION_COLUMN`, `REFUSAL`. Written against pysystemtrade's API, no lines copied (no notice). |
+| `afts3_bridge/run_guarded.py` | `position_data_blob`, `POSITION_LOG_NAME`, `main(…, position_data_factory=position_data_blob)` and the step `_position_step` after `_band_age_step`, for `BAND_AGE_PROCESSES`; the PASS line (with or without position files), the `--help` text and the docstring name the check. |
+| `afts3_bridge/tests/test_position_integrity.py` | New: a store written by pysystemtrade's position classes in a temporary folder, read through pysystemtrade's own `dataBlob`, which refuses a MongoDB or IB class; sockets blocked; one fixed clock for the check and for pysystemtrade's stamps. No file, agreeing positions, closed positions, odd history, a last row dated now, a fill recorded during the check and other files in the folder pass; a truncated strategy or contract file (pysystemtrade reads it as 0, asserted), both files of an instrument damaged, a damaged file of an untraded instrument, an empty file, a read error of several lines given as one, no rows, each bad last value, each column layout, each last row that is not the latest, a last row after the time now (an open and a closed position, New York and Singapore stamp zones) or in a time zone, each name pysystemtrade does not read back, a folder that cannot be listed; strategy and contract positions that disagree, a missing file; in New York's repeated hour, through pysystemtrade's own fill code, a fill dropped for the strategy only (refused) and a fill missing from both records (passes: the limit); the comparison only after the files; errors while listing and comparing. |
+| `afts3_bridge/tests/test_run_guarded.py` | The fakes gain the position step; new tests: a refusal runs nothing and logs one critical, an unexpected error refuses, a setup failure, a failed close, the PASS line without a position file, the two processes only, the order band age → positions → process, the real check through `main` with pysystemtrade's classes. Every test now fails if it builds a `dataBlob` through a default factory or opens a socket, and one test shows that it does. |
+| `afts3_bridge/tests/test_guarded_stack_handler.py` | The whole-entry-point test passes a position factory that fails if it is called, like its band-age factory. |
+| `AFTS3-PATCHES.md` | This section. |
+
+Editing the committed `afts3_bridge/run_guarded.py`, `afts3_bridge/tests/test_run_guarded.py` and
+`afts3_bridge/tests/test_guarded_stack_handler.py` makes AFTS3's pin check refuse this checkout (a
+modified tracked `.py` file) until these changes are committed.
+
 ## Committed in d01e00ca
 
 AFTS3 plan Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave, committed
