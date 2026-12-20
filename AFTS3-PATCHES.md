@@ -24,16 +24,16 @@ connect pysystemtrade production to AFTS3 (https://github.com/septem9907/afts3, 
 |---|---|---|
 | `f2b3bc78` (2026-12-07, on `feature-afts3-bridge`: "Add afts3_bridge: AFTS3 run_systems hook, paper-account guard, guarded order processes") | `AFTS3-PATCHES.md`, `afts3_bridge/__init__.py`, `afts3_bridge/check_paper_account.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/paper_guard.py`, `afts3_bridge/report.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/__init__.py`, `afts3_bridge/tests/test_freshness.py`, `afts3_bridge/tests/test_paper_guard.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py` | AFTS3 plan Tasks 13, 14, 18, 19 and 20, the sections under "Committed in f2b3bc78" below: the `run_systems` hook, the paper-account guard, the hook's freshness check, its refusal wording for optimal positions outside the AFTS3 config, and the guarded entry point for the order processes. |
 | `d01e00ca` (2026-12-09, on `feature-afts3-bridge`: "afts3_bridge: band-age refusal, one stamp zone, periodic stack-handler guard"; committed at the owner's request with the pathspec form) | `AFTS3-PATCHES.md`, `afts3_bridge/band_age.py`, `afts3_bridge/examples/private_config.yaml.example`, `afts3_bridge/examples/private_control_config.yaml.example`, `afts3_bridge/guarded_stack_handler.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/run_system_afts3.py`, `afts3_bridge/targets.py`, `afts3_bridge/tests/test_band_age.py`, `afts3_bridge/tests/test_guarded_stack_handler.py`, `afts3_bridge/tests/test_run_guarded.py`, `afts3_bridge/tests/test_run_system_afts3.py`, `afts3_bridge/tests/test_stamp_zone.py`, `afts3_bridge/tests/test_stamp_zone_characterisation.py` | AFTS3 plan Tasks 24 to 27 and the documentation fixes of the AFTS3 final fix wave, the sections under "Committed in d01e00ca" below: the stamp-zone characterisation test, the band-age refusal before order generation, one stamp zone (`price_stamp_timezone`) for the price update and the hook, and the periodic paper-account guard inside the stack handler. |
+| `d267ebb7` (2026-12-20, on `feature-afts3-bridge`: "afts3_bridge: position check before order generation"; committed at the owner's request with the pathspec form) | `AFTS3-PATCHES.md`, `afts3_bridge/position_integrity.py`, `afts3_bridge/run_guarded.py`, `afts3_bridge/tests/test_guarded_stack_handler.py`, `afts3_bridge/tests/test_position_integrity.py`, `afts3_bridge/tests/test_run_guarded.py` | AFTS3 plan Task 30, the section under "Committed in d267ebb7" below: the position check before order generation. |
 
-## Pending
+## Committed in d267ebb7
 
-Everything in this section is uncommitted — awaiting the owner's review and commit: AFTS3 plan
-Task 30. Commit it with the pathspec form under "Committing the bridge" below; then add a row to
-the table above.
+AFTS3 plan Task 30, committed on 2026-12-20 with the pathspec form under "Committing the bridge"
+below.
 
 ### AFTS3 plan Task 30: position check before order generation
 
-Status: uncommitted — awaiting the owner's review and commit.
+Status: committed in `d267ebb7` (2026-12-20).
 
 Reason: the order generator trades the difference between a band and the recorded strategy
 position, and pysystemtrade can take a wrong position for a right one without an error. The
