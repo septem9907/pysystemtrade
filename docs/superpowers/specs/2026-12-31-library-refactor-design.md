@@ -1,42 +1,30 @@
 # Turning pysystemtrade into a library: architecture and plan
 
-Status: **proposal, waiting for your approval. No code has been changed.**
-Date: 2026-12-31. Based on `develop` at `e70f2c88`, which has everything upstream has today.
-Companion file: [module map](2026-12-31-library-refactor-module-map.csv), which says for each of the 474 modules where it goes.
+Status: **decided on 2026-12-31. Nothing is built yet.**
+Next step: the [development plan for milestone 1](../plans/2026-12-31-systrade-research-library.md), for a separate coding session.
+Based on `develop` at `e70f2c88`, which has everything upstream has today.
+Companion file: [module map](2026-12-31-library-refactor-module-map.csv), which says for each of the 474 modules where it goes and when.
 
 ## 1. The short version
 
-**Goal.** One installable Python package that offers pysystemtrade's backtesting and live trading as separate parts, so that your own trading system can import only what it needs.
+**Goal.** One installable Python package with the building blocks of a systematic trading system: formulas, a backtest engine, and later order handling. It is **generic**. Different trading systems use it, and it knows none of them. A system such as `aast` or `afts3` adapts to the library, never the other way round.
 
-| Question | My answer | Section |
+**What was decided**
+
+| Question | Decision | Section |
 |---|---|---|
-| How should we refactor? | First move the files into clean layers with a script, without changing any formula. Then redesign the parts that are tied to databases, global settings and menus, one layer at a time. | 3, 4 |
-| How much stays? | 346 of 474 modules: 244 only move and 102 are redesigned. The other 128 go. | 4.4 |
-| Do we still sync with upstream? | Follow it, but do not merge it. A script lists upstream's real fixes and we port them. Last year that would have been 37 commits. | 5 |
-| Where do we try it? | In `aast`, as you suggested. It has no trading system today, so we add a small one. | 6 |
-| In what order? | Safety tests, move, research half, live half, Interactive Brokers (IB). You can stop after any phase. | 7 |
+| How do we refactor? | Move the files into clean layers with a script, without changing a formula. Then redesign what is tied to databases, global settings and menus. | 3, 4 |
+| How much stays? | 344 of 474 modules. A script moves 225 of them, and the other 119 also need work by hand. The other 130 go. | 4.6 |
+| Where does live state go? | SQLite. MongoDB goes. I tested DuckDB, and it does not fit this job. | 4.4 |
+| What about the CSV files? | Parquet replaces them. Five small tables that people edit by hand stay as text. | 4.4 |
+| Menus, process manager, dashboard, email? | They go. | 4.6 |
+| Do we still sync with upstream? | We follow it, but do not merge it. A script lists its real fixes, and we port them. Last year that would have been 39 commits. | 5 |
+| Who uses it first? | `aast`. It has no trading system today, so we add a small one. | 6 |
+| In what order? | Three milestones: research library, live half, Interactive Brokers (IB) and reports. | 7 |
 
-### Two things to know first
+**The riskiest part already works.** I ran the move once in a throwaway copy. The moved code gives the same results as today's code to 14 digits, in four backtests and in the building of futures prices. It does so on the new pandas (3.1) and on Python 3.12 and 3.15. aast's own chapter 14 backtest can be rebuilt from the library's functions, and no daily return differs by more than 0.0000000000000003.
 
-**You decided this question once before.** The `afts3` project already uses this repository for its data pipeline and orders. On 2026-12-04 you accepted decision D12 there: *do not refactor pysystemtrade*. Its reasons were good, so this plan has to answer them:
-
-| Reason in D12 | Answer in this plan |
-|---|---|
-| Upstream changes so much that merges would conflict | True, I measured it (section 5). So we do not merge, we port. |
-| The live-trading code has almost no tests | True, tests run only 2% to 16% of it (section 2.1). So phase 0 writes tests before anything moves. |
-| It would delay afts3 | It does not touch afts3. The refactoring has its own branch and its own folder. |
-| afts3 does not need it | Still true. This library is worth building only if you want to import these parts directly. |
-
-**The code you have today has a serious bug.** With the standard install, every delete in MongoDB fails. The code calls `collection.remove()` (`sysdata/mongodb/mongo_generic.py`, lines 121, 124 and 278), which no longer exists in PyMongo 4, and this repository has required PyMongo 4 since 2026-09-29. I ran the call with the required version and it raises `TypeError`. It affects removing orders from the stack, undoing failed orders, releasing locks, and closing any process that used IB. Upstream has the same bug, and afts3's tested setup (PyMongo 4.20.2) would meet it on its first IB run. I have not fixed it, because this task is a plan.
-
-### Decisions I need from you
-
-| # | Decision | I recommend |
-|---|---|---|
-| 1 | Which approach (section 3)? | B, move and then redesign |
-| 2 | Is afts3 the trading system this library is for? | If yes, build the live half first. afts3 already has its own backtest engine, so the research half would mostly repeat it. |
-| 3 | Store live state in SQLite instead of MongoDB? | Yes. No server to run, and an order with its child orders is saved completely or not at all. |
-| 4 | Drop the menus, process manager, dashboard and email reports? | Yes. Your own system will have its own way to schedule and show things. |
+**One warning about today's code.** With the standard install, every delete in MongoDB fails, because `sysdata/mongodb/mongo_generic.py` calls a function that PyMongo 4 no longer has. This affects removing orders, undoing failed orders and closing IB connections. The library will not contain this code. It still matters if you trade with `develop`.
 
 ## 2. Architecture today
 
@@ -102,7 +90,7 @@ Orders, limits, roll status and process status are stored in MongoDB. Prices, po
 | Problem | Evidence |
 |---|---|
 | The packages are tangled | 12 packages form one big circle, and 125 imports point the wrong way, such as `sysdata` importing `sysexecution`. No single file is part of a circle, so the problem is which folder a file is in, not how it is written. |
-| Everything comes along | A backtest on CSV files loads 154 internal modules plus the IB client, the MongoDB driver and PyArrow, and takes 5 to 8 seconds to import. With IB and MongoDB blocked, the results are the same, so it does not need them. |
+| Everything comes along | A backtest on CSV files loads 154 internal modules plus the IB client, the MongoDB driver and PyArrow, and takes 5 to 8 seconds to import. With IB and MongoDB blocked, the results are the same, so it does not need them. About 3 of those seconds are one statistics package that a single function uses. |
 | Importing has side effects | It switches your whole program's logging to DEBUG and prints a line. 107 functions create a logger in their default arguments. |
 | Hidden settings | 17 places read one global settings file. A backtest also fills gaps in its settings from your *private live* settings, without telling you. A misspelled setting is accepted silently. |
 | `dataBlob` works by class name | It cuts up class names such as `mongoFuturesContractData` to decide what to connect to. Nothing shows which data a function needs. |
@@ -111,116 +99,154 @@ Orders, limits, roll status and process status are stored in MongoDB. Prices, po
 | Decisions are mixed with questions | The logic for rolls and position limits sits inside menu scripts that wait for keyboard input. |
 | Hand-made undo code | MongoDB saves each order separately, so five files contain code to undo half-saved orders. That code depends on deletes, which are broken now. |
 
-**Tests.** The suite has 146 tests: 113 pass and 33 are skipped or expected to fail. On pandas 3.1 with Python 3.15, 111 pass and 2 fail, both because of one line in `sysquant/returns.py`. One more break has no test: `length_in_months` of an account curve crashes on pandas 3. The example backtest gives the same Sharpe ratio (0.478155204391) and the same final positions on both versions.
+**Tests.** The suite has 146 tests: 113 pass, and 33 are skipped or expected to fail, all of them about file paths. Upstream has also switched off its older tests of accounting, portfolio weights, raw data and combined forecasts. They are not even counted. On pandas 3.1 with Python 3.15, 111 pass and 2 fail, both because of one line in `sysquant/returns.py`. Two more breaks have no test: on pandas 3, `length_in_months` of an account curve and the whole order simulator crash. The example backtest gives the same Sharpe ratio (0.478155204391) and the same final positions on both versions.
 
 ## 3. Three ways to do it
 
-| | A. Wrap it | **B. Move, then redesign (recommended)** | C. Write it new |
+| | A. Wrap it | **B. Move, then redesign (chosen)** | C. Write it new |
 |---|---|---|---|
 | Idea | Keep upstream's code as it is and put a small, clean interface on top | Move files into clean layers by script, then redesign the parts tied to databases, settings and menus | Write a new library and use pysystemtrade as the reference |
 | You get | Something usable quickly | A real library with the formulas you already trust | The cleanest code |
 | Upstream | Sync as today | Port fixes, partly by script | Read upstream and rewrite each fix |
-| Main cost | Nothing is removed and the architecture stays. It still needs small patches for pandas 3 and for loading without IB. | About 20,000 lines to redesign, mostly in the live half | You lose code hardened by years of live use, and repeat much of what afts3 already has |
-| Removes unneeded files and redesigns the architecture | No | Yes | Yes |
-
-I recommend B. Choose A if you mainly want to use the formulas soon and are not sure that you will use the live half.
+| Main cost | Nothing is removed and the architecture stays | About 23,000 lines need work by hand, mostly in the live half | You lose code hardened by years of live use |
 
 ## 4. Proposed architecture
 
 ### 4.1 Layers
 
-`systrade` is a working name. It is easy to change until phase 1.
+`systrade` is a working name. It is easy to change until the coding starts.
 
 ```
- your trading system: aast, afts3 or a new one, using any layer directly
+ your trading system: aast, afts3 or any other, using any layer directly
  ──────────────────────────────────────────────────────────────────────────────────
  7  jobs       daily steps as functions          reports   P&L, risk, slippage, position checks
  6  live       positions, limits, rolls, order flow, execution algorithms
  5  backtest   System, its stages, accounting    brokers   interface, SimBroker, IB
- 4  storage    interfaces, with memory, CSV, Parquet and SQLite versions
+ 4  storage    interfaces, with memory, Parquet and SQLite versions
  3  rules      trading rules as functions        config    checked settings
- 2  quant      volatility, correlation, weights  futures   roll calendars, stitched prices
+ 2  quant      volatility, sizing, weights       futures   roll calendars, stitched prices
  1  domain     instruments, contracts, orders, positions, limits
  0  core       dates, pandas helpers, errors
 ```
 
-**One rule holds it together:** a package may import only from the rows below it. A test checks this on every change.
+**One rule holds it together:** a package may import only from the rows below it. A test checks this on every change. I checked the layout against the real imports. Moving the files alone reduces the wrong-way imports **from 125 to 4**, and those four are easy to remove.
 
-I tested this layout against the real imports. Moving the files, without changing any logic, reduces the wrong-way imports **from 125 to 4**. One is only a type hint. The other three are in the roll script, which uses roll calculations that sit in the reports folder today. They belong in `live`.
+| Milestone | What it brings | Lines | Of which by hand | Run by tests today |
+|---|---|---:|---:|---:|
+| 1. Research library | Rows 0 to 5 without brokers | 34,661 | 3,438 | 60% |
+| 2. Live half | `live`, `jobs`, live state, broker interface | 23,367 | 13,117 | 17% |
+| 3. IB and reports | `brokers/ib`, `reports` | 11,791 | 6,770 | 8% |
 
-| New package | Lines | Of which redesigned | Run by tests today |
-|---|---:|---:|---:|
-| `core`, `domain`, `quant`, `futures`, `rules` | 19,183 | 0 | 22% to 85% |
-| `config` | 465 | 299 | 83% |
-| `storage` | 8,088 | 1,290 | 38% |
-| `backtest` | 16,362 | 259 | 54% |
-| `brokers` | 5,510 | 2,713 | 20% |
-| `live` | 10,063 | 7,557 | 4% |
-| `jobs` | 3,521 | 3,521 | 3% |
-| `reports` | 6,742 | 4,513 | 0% |
+The new package starts empty. A script pulls modules into it from a fixed commit, one milestone at a time. So `dataBlob`, MongoDB and the menus never enter it.
 
-The table shows where the work and the risk are: in the live half.
+### 4.2 What makes it generic
 
-### 4.2 What changes
+| You bring | What the library accepts |
+|---|---|
+| Prices | Any pandas Series in memory, or a folder of Parquet files |
+| Something to trade | Shares, crypto or futures. An `Instrument` holds the currency, the value of one point and the costs. Contracts and rolls are extras for futures. |
+| Trading rules | Any Python function that returns a Series, passed directly or named in a settings file |
+| Your own engine | Then skip ours. Use only the formulas, or later only the live half, which takes targets from any system. |
+| A broker | Any class that follows the broker interface |
+| Schedule, screens, alerts | These stay yours. The library starts nothing by itself. |
 
-| # | Today | Proposed | Why |
+Three rules keep it that way:
+
+1. Nothing in the library names or assumes a system that uses it. If one system needs something special, it becomes a general option or stays in that system.
+2. The tests always run two unlike systems: shares from memory with a home-made rule, and futures from Parquet with the built-in rules.
+3. The README lists the public names. Only these are promised to stay stable.
+
+### 4.3 What changes
+
+| # | Today | Library | Why |
 |---|---|---|---|
-| 1 | 16 top-level packages | One package, `systrade`. IB, Parquet and plotting are optional extras. | Installs next to anything |
-| 2 | Formulas inside stage methods that need a `System` | Plain functions in `quant`. The stages stay and call them. | You can size a position without a `System`, and the numbers do not change |
-| 3 | `dataBlob`, found by class name | Four interfaces: prices, instrument catalogue, live state and broker. A small `Workspace` object holds the ones you chose. | You see what each function needs, and tests can use in-memory versions |
-| 4 | One settings object that accepts anything | Separate, checked settings for backtest and live. Unknown names are errors. Paths are normal file paths. Strategy files keep their format, only the paths of functions in them change. | Mistakes show up at once, and live settings cannot leak into a backtest |
-| 5 | Targets reach the order flow only through a class that `run_systems` starts | One small record between strategy and execution: `OptimalPosition` (instrument, lower and upper position, reference price and contract, time). For an exact target, lower and upper are the same. | **Any** system can send targets to the live half, whichever engine made them |
-| 6 | Live state in MongoDB and Parquet | One SQLite file. An order and its child orders are saved in one step. One process trades at a time, and others can read. | No server, and the undo code disappears |
-| 7 | A broker interface, but IB is its only version | The same interface with a second version, `SimBroker`, for tests and replays | The live half can be tested without an account |
-| 8 | Decisions inside menus | Functions that return a decision, such as "roll this contract", and separate functions that carry it out | Testable, and your system chooses who confirms |
-| 9 | Work done at import | Standard Python logging, and nothing else at import | Behaves like a normal library |
+| 1 | 16 top-level packages | One package, `systrade`. IB and plotting are optional extras. | Installs next to anything |
+| 2 | Formulas inside stage methods that need a `System` | Plain functions in `quant`. The stages stay, and tests prove that both give the same numbers. | You can size a position without a `System` |
+| 3 | `dataBlob`, found by class name | Each function receives what it reads from: prices, instrument catalogue, live state, broker | You see what a function needs, and tests can use in-memory versions |
+| 4 | One settings object that accepts anything | Unknown names are errors, with a suggestion. The file of defaults defines which names and types exist, so no new package is needed. No private settings file. | Mistakes show up at once |
+| 5 | A name with dots can be a file, and a relative path starts at the code | Paths are normal paths. A missing price folder is an error. | Today a wrong folder is silently created and reported as "no data" |
+| 6 | Targets reach the order flow only through a class that `run_systems` starts | One small record between strategy and execution: `OptimalPosition` (instrument, lower and upper position, reference price and contract, time) | Any system can send targets |
+| 7 | Live state in MongoDB and Parquet | One SQLite file. An order and its child orders are saved in one step. | No server, and the hand-made undo code disappears |
+| 8 | A broker interface, but IB is its only version | The same interface with a second version, `SimBroker`, for tests and replays | The live half can be tested without an account |
+| 9 | Decisions inside menus | Functions that return a decision, and separate functions that carry it out | Testable, and your system chooses who confirms |
+| 10 | Importing changes logging, prints and shows progress bars | Standard Python logging, and nothing else | Behaves like a normal library |
 
-### 4.3 What using it looks like
+### 4.4 Data: Parquet, SQLite and DuckDB
 
-A sketch. Names may change.
+| Data | Today | Library | Why |
+|---|---|---|---|
+| Prices, 516 files | CSV | Parquet | I converted all of them. The size falls from 684 to 182 MB, and reading is 9 times faster. The converted prices equal the text in the CSV files exactly (29 million numbers checked). Today's code reads some of them slightly wrong, from the 13th digit on. |
+| Roll calendars, 276 files | CSV | Parquet | One format for everything that a program writes |
+| Orders, positions, limits, roll status | MongoDB and Parquet | SQLite | See below |
+| Instrument list, roll rules, costs, and two IB symbol tables | CSV | **Text, as today** | People edit these five by hand. Git can then show what changed, and upstream's yearly corrections stay easy to copy. They are small (the first three have 1,700 rows), so Parquet would not make them faster. |
+
+**SQLite or DuckDB for live state?** I tested both on this computer:
+
+| Test | SQLite | DuckDB |
+|---|---|---|
+| The trading loop has the file open, and a second program wants to **read** | Works | Refused: "Could not set lock on file" |
+| A second program wants to **write**, for example "pause trading" | Works | Refused |
+| Save one order with two child orders, safely on disk | 4.0 ms | 10.6 ms |
+
+DuckDB is newer and very good at analysing large tables. Live trading needs the opposite: many tiny, safe writes while other programs look. That is what SQLite is made for, and it comes with Python.
+
+You can still use DuckDB. It reads the Parquet price files directly: one query over all 252 markets took 1 second. This needs no change in the library, so DuckDB is a tool for your own analysis and not part of the package.
+
+**Where the data lives.** The repository keeps about 8 MB of sample prices for the tests. The full price history belongs in a folder of your choice, outside git. One command builds it from the CSV files on `develop`: 792 files in 14 seconds.
+
+### 4.5 What using it looks like
 
 ```python
-# 1. Only the formulas
-vol = quant.mixed_vol(price.diff())
-forecast = 3.75 * rules.ewmac(price, vol, Lfast=16, Lslow=64)
-contracts = quant.position_for_risk(forecast, price, vol, capital=100_000, risk_target=0.20, multiplier=5)
+# 1. Only the formulas, on any price Series
+vol = mixed_vol_calc(price.diff())
+forecast = scale_and_cap(ewmac(price, vol, Lfast=16, Lslow=64), scalar=3.75)
+average = average_position(vol, capital=100_000, risk_target=0.20, value_per_point=5)
+contracts = position_from_forecast(forecast, average)
+profit_and_loss(price, contracts, capital=100_000, value_per_point=5).sharpe()
 
-# 2. A backtest on your own prices
-result = backtest.run(MemoryPrices({"SP500": price}), "my_strategy.yaml")
-result.portfolio.sharpe()
+# 2. The whole engine, on your own data and rules
+data = MemoryData({"AAA": price_a, "BBB": price_b}, instruments={"AAA": Instrument(currency="USD")})
+system = standard_system(data, "my_strategy.yaml")
+system.accounts.portfolio().sharpe()
 
-# 3. One trading day, without a broker account
-ws = Workspace(prices=ParquetPrices("data"), state=SqliteState("state.db"), broker=SimBroker())
-jobs.store_targets(ws, "my_strategy", targets)      # targets from any system
-jobs.create_orders(ws, "my_strategy")
-OrderFlow(ws).run_once()
+# 3. Futures from a Parquet folder
+system = standard_system(futures_data("~/prices"), "my_strategy.yaml")
 ```
 
-### 4.4 What stays and what goes
+The live half comes in milestone 2. This is a sketch:
 
-**Stays:** trading rules, volatility, correlation and weight estimation, `System` and its stages, accounting, dynamic optimisation, static instrument selection, the tool that saves estimated weights as fixed settings, roll calendars and price stitching, price cleaning, roll decisions, capital, position and trade limits, overrides, the order flow and its algorithms, the IB connection, the daily jobs, and the P&L, risk, slippage and reconciliation reports as tables.
+```python
+jobs.store_targets(state, "my_strategy", targets)      # targets from any system
+jobs.create_orders(state, "my_strategy")
+OrderFlow(state, broker=SimBroker()).run_once()
+```
 
-**Goes:** 128 modules with 19,984 lines.
+### 4.6 What stays and what goes
+
+**Stays:** trading rules, volatility, correlation and weight estimation, `System` and its stages, accounting, the order simulator, dynamic optimisation, static instrument selection, the tool that saves estimated weights as fixed settings, roll calendars and price stitching, price cleaning, roll decisions, capital, position and trade limits, overrides, the order flow and its algorithms, the IB connection, the daily jobs, and the P&L, risk, slippage and reconciliation reports as tables.
+
+**Goes:** 130 modules with 20,099 lines.
 
 | What | Lines | What replaces it |
 |---|---:|---|
 | Interactive menus and prompts | 4,587 | The calculations inside them become functions. The menus are not replaced. |
 | Process manager, monitor, web dashboard | 3,126 | Your own scheduler calls `jobs`. The order flow keeps a go, pause and stop switch, because that is a safety feature. |
 | Arctic, MongoDB code, CSV copies of live state, backups | 2,499 | SQLite and Parquet. A backup is a copy of the files. |
-| One-off data scripts | 2,187 | The five scripts that build a price history become jobs. One new job, which copies prices from one store to another, replaces the rest. |
+| One-off data scripts | 2,187 | The five scripts that build a price history become jobs. One new command converts CSV prices to Parquet. |
 | Report delivery as PDF and email, and the strategy detail report | 1,943 | Reports return tables |
-| A live "scalper" script, samples | 1,724 | Nothing |
+| A live "scalper" script, samples, the author's own system settings | 1,783 | Nothing |
 | An optimiser that nothing uses (`full_handcrafting.py`), a test helper | 1,555 | Nothing |
-| `dataBlob`, the search for private settings, saved backtest files | 1,321 | `Workspace` and `config`. A job can save a backtest's results as Parquet. |
-| Own logging system and email | 1,042 | Python's `logging` |
+| `dataBlob` and the classes around it, private settings, saved backtest files | 1,449 | Functions receive their data directly. A job can save a backtest's results as Parquet. |
+| Own logging system and email | 970 | Python's `logging` |
 
-Also gone from the new branch: 737 MB of price files, `docs/`, `examples/`, and the Linux scripts. Small samples stay for the tests. Everything is still on `develop`, and aast's `make_data.py` keeps reading the prices from there.
+Also gone from the new branch: 737 MB of price files, upstream's `docs/`, `examples/` and the Linux scripts. Everything is still on `develop`, and aast's `make_data.py` keeps reading the prices from there.
 
-### 4.5 What we do not do
+### 4.7 What we do not do
 
 - No new trading ideas and no changed formulas. If a result changes, that is a bug.
 - No renaming inside moved code. It keeps upstream's names, so that upstream's fixes still fit.
-- No live account at any point in this plan.
+- Nothing that serves only one trading system.
+- No live account at any point.
 
 ## 5. Staying in sync with upstream
 
@@ -238,18 +264,18 @@ Also gone from the new branch: 737 MB of price files, `docs/`, `examples/`, and 
 
 | | Result |
 |---|---|
-| Merge | Conflicts in 65 files, even if we had only *moved* files and redesigned nothing. Another 64 files changed upstream that we had deleted. |
-| Port commit by commit | Of the 56 real changes, 23 can be applied by script, 14 need hand work and 19 are in parts we drop. |
+| Merge | Conflicts in 64 files, even if we had only *moved* files and redesigned nothing. Another 66 files changed upstream that we had deleted. |
+| Port commit by commit | Of the 56 real changes, 17 are in parts we drop. That leaves 39: 13 can be applied by script, and 26 touch a module that we also changed by hand. |
 
 So the cost is about three commits a month, instead of a large and risky merge.
 
 **How it works**
 
 1. Your `develop` stays an exact copy of upstream. You update it as you do now, with "Sync fork".
-2. The module map becomes a file in the repository. The move script and the report below both use it.
-3. A small report lists new upstream commits that change behaviour in modules we kept. For moved modules it prepares the patch with the new paths. For redesigned modules it names the place to look at.
+2. The script that pulls modules into the new layout can pull the same module from a newer commit. The difference is the patch, already with the new names.
+3. The same script lists new upstream commits that change behaviour in modules we kept, and says which need work by hand.
 4. Each fix becomes a normal commit that names the upstream commit it came from.
-5. The recorded results (phase 0) are made again from the newer upstream, to confirm that both still agree.
+5. The recorded results are made again from the newer upstream, to confirm that both still agree.
 
 Doing this once a month is enough, and always before you trade with it. If a year passes in which you used nothing from it, stop.
 
@@ -261,54 +287,50 @@ Doing this once a month is enough, and always before you trade with it. If a yea
 
 **What it proves**
 
-| Check | Status |
+| Check | Result of the trial run |
 |---|---|
-| aast and the library can share one environment | The planned dependencies resolve on Python 3.13 and 3.15 |
-| Same formulas, same numbers | Already true for the current code: aast's diversification multiplier and volatility are identical, its method two equals the breakout rule to 12 decimals, and the Sharpe ratio agrees to 4 |
-| A library backtest equals `toolkit.run_strategy(continuous=True)` | Phase 3. Every difference must be explained, for example the number of trading days in a year. |
-| **Replay:** history fed day by day through the live half with `SimBroker` ends with the same positions and P&L as the backtest | Phase 5. This is the most important test of the project. |
+| Both can share one environment | Yes. The trial run used aast's own Python (3.15) and pandas (3.1.2). |
+| Same formulas, same numbers | aast's diversification multiplier and volatility are identical, and its method two equals the breakout rule to 12 decimals |
+| aast's chapter 14 backtest, rebuilt from the library's functions | Every daily return is equal to 15 decimals |
+| The same strategy through the whole engine | The daily returns move together (correlation 0.9994). The engine keeps its capital fixed, and aast lets it grow. |
+| Costs | 2.12% a year in aast, 2.20% in the library, for the same reason |
+| **Replay:** history fed day by day through the live half with `SimBroker` ends with the same positions and P&L as the backtest | Milestone 2. This is the most important test of the project. |
 
-**What it cannot prove:** contract rolls and IB. Rolls are tested in the library with the contract prices that upstream already ships for its tests. IB needs a paper account, and only you should connect it.
-
-**And afts3?** Nothing changes for it. Later, its file bridge could be replaced by `OptimalPosition`, if you want that.
+**What it cannot prove:** contract rolls and IB. Rolls are tested in the library, with the contract prices that upstream ships for its tests. IB needs a paper account, and only you should connect it.
 
 ## 7. Plan
 
-Each phase ends with something usable and a stop where you decide whether to go on. "Same results" means equal to within rounding (1e-9).
+"Same results" means equal to the recorded ones to within rounding (1e-9).
 
-| Phase | What happens | Finished when | Size |
+| Milestone | Phase | What happens | Finished when |
 |---|---|---|---|
-| **0. Safety net** | Record what the unchanged code does today: four backtests (fixed weights, estimated weights, dynamic optimisation, order simulator), price stitching and rolls, and the order flow with a fake broker and in-memory storage | The results are saved, and a second run gives the same | New tests only |
-| **1. Move** | Delete what no kept module needs. Move all 346 kept modules by script. Add the import-rule test and the upstream report. Support pandas 3 and Python 3.12 to 3.15. | Same results as phase 0, order flow included. Importing the backtest loads no IB and no database. | 69,934 lines moved by script, about 25 imports cut by hand |
-| **2. Research half** | Formulas as functions, checked settings, prices from memory, CSV or Parquet | A backtest runs on a plain pandas Series. Same results as phase 0. | About 560 lines redesigned, and formulas taken out of six stage files (4,900 lines) |
-| **3. aast, part one** | New branch in aast, `system/` with a backtest | The number checks in section 6 pass | Small |
-| **4. Live half** | SQLite state, `SimBroker`, orders, limits, capital, rolls, daily jobs | The order-flow tests of phase 0 pass on the new code | About 12,400 lines redesigned |
-| **5. aast, part two** | Replay history through the live half | Positions and P&L equal the backtest | Small |
-| **6. IB and reports** | The IB version of the broker interface, and the reports as tables | Tests with recorded IB answers pass. The paper account is your step. | About 7,200 lines redesigned |
+| **1. Research library** | 0. Record | Save what the unchanged code calculates today: four backtests and the building of futures prices | A second run gives the same |
+| | 1. Move | Pull 162 modules into the new layout, make them run on pandas 3 and Python 3.12 to 3.15, add the import rule as a test, add the upstream report | Same results. Importing it loads no IB and no database, and changes nothing in your program. |
+| | 2. Make it generic | Parquet and the converter, prices from memory, checked settings, formulas as functions, README with the public names | Same results. A backtest runs on a plain pandas Series with a home-made rule. |
+| | 3. aast, part one | New branch in aast, `system/` with a backtest | The number checks in section 6 are tests, and they pass |
+| **2. Live half** | 4. Live half | First record how today's order flow behaves, with a fake broker and in-memory storage. Then pull and redesign it: SQLite, `SimBroker`, limits, capital, rolls, daily jobs. | The recorded order-flow tests pass on the new code |
+| | 5. aast, part two | Replay history through the live half | Positions and P&L equal the backtest |
+| **3. IB and reports** | 6. IB and reports | The IB version of the broker interface, and the reports as tables | Tests with recorded IB answers pass. The paper account is your step. |
 
-The recorded results come from the unchanged code at `e70f2c88`, running in its own environment with the pandas version that it requires. They are saved as files in the new branch, so later phases do not need the old code.
-
-The library keeps working between phases. `dataBlob`, the MongoDB code and the old settings move along in phase 1 and are deleted only in the phase that replaces them: settings in phase 2, `dataBlob` and MongoDB in phase 4. In phase 1, `dataBlob` only learns to load IB and MongoDB when they are first used.
-
-**If afts3 is your trading system,** phases 0 and 1 stay the same, the live half comes next, and phase 2 shrinks to settings and storage. The replay test then uses afts3's targets, and aast keeps only the number checks.
+Each milestone gets its own development plan, written when the one before it is finished. [The plan for milestone 1](../plans/2026-12-31-systrade-research-library.md) is ready. You can stop after any milestone: after the first one you have a complete backtest library.
 
 ## 8. Risks
 
 | Risk | What we do about it |
 |---|---|
-| The live half changes behaviour without anyone noticing, because it has almost no tests | Phase 0 comes first. No live code moves before its tests exist. afts3's bridge tests show that this code can run with fakes. |
-| Numbers drift | Every phase is compared with results recorded from the unchanged code |
-| The project is large, and most of it is the live half | You can stop after any phase. After phase 3 you already have a complete backtest library. |
-| Two libraries do the same job, this one and afts3 | Decision 2 in section 1 |
-| Upstream fixes are missed | The monthly report. The module map says who owns what. |
+| The live half changes behaviour without anyone noticing, because it has almost no tests | Milestone 2 starts by recording how it behaves today. No live code moves before that. |
+| Numbers drift | Every step is compared with results recorded from the unchanged code |
+| pandas 3 breaks code that no test covers | The trial run found one such case, the order simulator. It is now one of the recorded backtests. |
+| "Generic" slowly turns into "made for one system" | The three rules in section 4.2 |
+| Upstream fixes are missed | The monthly report |
 | SQLite is new in a sensitive place | The same tests run against the in-memory and the SQLite version |
 
 ## 9. How we work
 
-- **Branches.** All work is on the new branch `feature-library-refactor`, in its own folder, `.claude/worktrees/feature-library-refactor`. The main folder stays on `develop`, because afts3 checks that commit and aast reads its price files. aast gets its own new branch.
-- **Your repository's rules.** `AGENTS.md` forbids AI agents to push, merge, or open pull requests here. I commit on the new branch. Pushing is your step.
+- **Branches.** All work is on the new branch `feature-library-refactor`, in its own folder, `.claude/worktrees/feature-library-refactor`. The main folder stays on `develop`, because other projects read from it. aast gets its own new branch.
+- **Your repository's rules.** `AGENTS.md` forbids AI agents to push, merge, or open pull requests here. Agents commit on the new branch. Pushing is your step.
 - **Licence.** pysystemtrade is GPL-3.0, so this library is too. This matters if you share your trading system with others, not if you only use it yourself.
-- **My own calls, which you can change:** the name `systrade`, pandas 3.1 or newer, Python 3.12 or newer, pydantic for checked settings (afts3 uses it too), and normal Python class names in *new* code although `AGENTS.md` prefers `mixedCase`.
+- **My own calls, which you can change:** the name `systrade`, pandas 3.1 or newer, Python 3.12 or newer, text for the five small tables, and normal Python class names in *new* code although `AGENTS.md` prefers `mixedCase`.
 - **Installing.** aast uses the library from the folder on your disk. This repository's history is 931 MB, so if you want to install from GitHub later, a small new repository is better.
 
 ## 10. How I measured this
@@ -317,5 +339,6 @@ The library keeps working between phases. `dataBlob`, the MongoDB code and the o
 - **Tests:** the complete configured suite including the slow tests, on pandas 2.3.3 with Python 3.12 and on pandas 3.1.2 with Python 3.15, in a separate copy.
 - **Upstream:** a fresh copy of upstream. A commit counts as a real change if the code still differs after removing imports, comments, docstrings and type hints.
 - **Merge test:** a text comparison of each kept file between November 2025 and now. No merge was run on any branch.
+- **Trial run:** phases 0 and 1 and prototypes of the new functions, in a throwaway copy. Nothing of it is on the branch.
 
-**Not checked.** I did not connect to IB or to a MongoDB server, and I did not run the daily jobs. "Redesigned" means that a module uses `dataBlob`, global settings, MongoDB, IB or keyboard input. The real line counts will differ somewhat.
+**Not checked.** I did not connect to IB or to a MongoDB server, and I did not run the daily jobs. The numbers for milestones 2 and 3 come from a search for `dataBlob`, global settings, MongoDB, IB and keyboard input, so they will differ somewhat.
