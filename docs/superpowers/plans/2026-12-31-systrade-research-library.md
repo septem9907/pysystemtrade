@@ -116,7 +116,7 @@ The final review of the whole branch runs on `opus`.
 
 **How to run a wave**
 
-1. The library folder is clean, and all tests pass. Note the commit: `BASE=$(git rev-parse HEAD)`.
+1. The library folder is clean and, from wave 2 on, all tests pass. Note the commit: `BASE=$(git rev-parse HEAD)`.
 2. Make one working copy for each task of the wave, for example for task 6:
 
    ```bash
@@ -853,5 +853,5 @@ systrade = { path = "../../systrade", editable = true }
 
 - `uv run pytest -n auto` passes on Python 3.12 and 3.15 in the library, and `uv run pytest` passes in `aast/system`.
 - The folder `pysystemtrade` has the same branch and the same `git status` as before you started. No `task-` branch and no folder in `.worktrees` is left.
-- Nothing was pushed or merged.
+- Nothing was merged, and nothing was pushed unless the owner asked for it.
 - The report to the owner says what differs from this plan and why. The next step is the plan for milestone 2, the live half. It starts by recording how today's order flow behaves.
