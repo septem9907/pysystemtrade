@@ -1,6 +1,6 @@
 # systrade Research Library Implementation Plan (Milestone 1)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan, with the changes in the section "Wave plan": the owner wants independent tasks done in parallel, by models that fit the difficulty. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build `systrade`, a generic Python library with pysystemtrade's formulas, backtest engine and futures price building, and use it for the first time in `aast`.
 
@@ -12,14 +12,39 @@
 
 ## Before you start
 
-- **Where.** Work in `/home/septem9907/Documents/Projects/quantdev/pysystemtrade/.claude/worktrees/feature-library-refactor`, on the branch `feature-library-refactor`. All paths below start there. Tasks 12 and 13 work in `/home/septem9907/Documents/Projects/quantdev/aast`.
-- **This plan was tried.** The planning session ran tasks 1 to 4 completely, and prototypes of tasks 6 to 12, in a throwaway copy. A number marked *measured* comes from there. If you get a different one, stop and find out why.
-- `$T` stands for your own scratch folder.
+**Folders.** Three folders side by side. `<projects>` is any folder on your computer.
+
+| Folder | What it is |
+|---|---|
+| `<projects>/pysystemtrade` | Your fork, on any branch. Nothing in it changes. |
+| `<projects>/systrade` | The library: a second working folder of the same repository, on the branch `feature-library-refactor` |
+| `<projects>/aast` | For tasks 13 and 14 |
+
+Once per computer:
+
+```bash
+cd <projects>
+git clone git@github.com:septem9907/pysystemtrade.git     # about 1 GB; skip it if the folder exists
+git clone git@github.com:septem9907/aast.git              # skip it if the folder exists
+git -C pysystemtrade fetch origin
+git -C pysystemtrade worktree add ../systrade feature-library-refactor
+```
+
+You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and 3.15 by itself.
+
+**Start.** Open a session in `<projects>/systrade` with the model `opus`, give it access to `<projects>/aast`, and say:
+
+> Implement docs/superpowers/plans/2026-12-31-systrade-research-library.md. Follow its wave plan and use subagents as it says.
+
+**Paths** in this plan start in the library folder, or in the working copy that you were given for your task. `$T` stands for one scratch folder outside the repositories. It is the same for all agents, because task 7 uses files that task 1 puts there.
+
+**This plan was tried.** The planning session ran tasks 1 to 4 completely, and prototypes of tasks 6 to 13, in a throwaway copy on Linux (x86-64). A number marked *measured* comes from there. If you get a different one, stop and find out why. On another kind of computer only the last digits may differ. What counts is that the new code equals the results recorded in task 1 on the *same* computer.
 
 ## Global Constraints
 
-- Never switch the branch of the main folder `/home/septem9907/Documents/Projects/quantdev/pysystemtrade`, and never restore, stash or clean it. Other projects read from it.
-- `AGENTS.md`: never push, never run a merge command, never open or change a pull request. Commit only.
+- Never switch the branch of the folder `pysystemtrade`, and never restore, stash or clean it. Other projects read from it.
+- Change only the files in your task's list. If another file has to change, say so in your report and do not change it.
+- `AGENTS.md`: never run a merge command, never open or change a pull request, never push. Commit only. The owner pushes, or asks for it in that session.
 - The source of all moved code is commit `e70f2c88`.
 - Python `>=3.12`. The tests must pass on 3.12 and 3.15.
 - Dependencies, exactly: `pandas>=3.1,<4`, `numpy>=2`, `scipy>=1.17,<2`, `statsmodels>=0.15,<0.16`, `pyarrow>=25`, `pyyaml>=6,<7`. No MongoDB, no IB, no DuckDB, no pydantic.
@@ -30,7 +55,7 @@
 - The only CSV files in the package are the three small tables in `storage/catalogue/`. Prices are Parquet.
 - Never edit a file in `tests/recorded/` by hand.
 - Line length 88, `ruff format`, and `ruff check` with `F401` and `F403`.
-- Run tests with `uv run pytest -n auto`. Since Python 3.14, worker processes start fresh, so any script that uses them needs `if __name__ == "__main__":`.
+- Run tests with `uv run pytest -n auto`, or with `-n 4` while other agents are working. The folders under `tests/` have no `__init__.py`. Since Python 3.14, worker processes start fresh, so any script that uses them needs `if __name__ == "__main__":`.
 
 ## Review Focus
 
@@ -63,6 +88,55 @@ src/systrade/
   backtest/accounts/from_positions.py      new: P&L of any positions
 tests/data/  tests/recorded/  tests/...
 ```
+
+## Wave plan (only for the coordinating session)
+
+The owner wants independent tasks done in parallel by subagents: `opus` for the difficult tasks, `sonnet` and `haiku` for the easier ones. The session itself runs on `opus`. It coordinates and writes no code.
+
+Use superpowers:subagent-driven-development with **one change**. That skill says "Never dispatch multiple implementation subagents in parallel (conflicts)". Inside a wave it is allowed here, because the tasks of a wave share no file, and each task gets its own working copy. Everything else in the skill stays: briefs, reports, a review after every task, the ledger, the final review.
+
+| Wave | Task | Needs | Implementer | Reviewer | Why this model |
+|---:|---|---|---|---|---|
+| 1 | 1 Record the results | | `sonnet` | `sonnet` | Exact instructions and known results |
+| 1 | 2 Pull the modules | | `opus` | `opus` | Everything else builds on it |
+| 2 | 3 Stand on its own | 2 | `sonnet` | `sonnet` | An exact list of edits |
+| 2 | 5 Follow upstream | 2 | `sonnet` | `sonnet` | Clear rules, exact expected counts |
+| 3 | 4 Same results | 1, 3 | `opus` | `opus` | If a number differs, someone has to find out why |
+| 3 | 6 Normal paths | 3 | `haiku` | `sonnet` | Small, and the tests are written out |
+| 3 | 7 CSV to Parquet | 3 | `sonnet` | `sonnet` | Clear table, measured results |
+| 4 | 8 Checked settings | 4 | `opus` | `opus` | Many rules that have to fit together |
+| 4 | 9 Formulas | 4 | `sonnet` | `sonnet` | Formulas and results are given |
+| 5 | 10 Any market, any rule | 8 | `opus` | `opus` | The heart of the generic library |
+| 6 | 11 Public names | 6, 7, 9, 10 | `haiku` | `sonnet` | Mechanical |
+| 7 | 12 README, agent guide, checks | 5, 11 | `sonnet` | `sonnet` | Mostly writing |
+| 7 | 13 aast: the numbers | 11 | `opus` | `opus` | Compares two code bases |
+| 8 | 14 aast: the system | 13 | `sonnet` | `sonnet` | Small, uses finished parts |
+
+The final review of the whole branch runs on `opus`.
+
+**How to run a wave**
+
+1. The library folder is clean, and all tests pass. Note the commit: `BASE=$(git rev-parse HEAD)`.
+2. Make one working copy for each task of the wave, for example for task 6:
+
+   ```bash
+   git worktree add -b task-06 .worktrees/task-06 $BASE
+   (cd .worktrees/task-06 && uv sync)      # not in wave 1, where the new pyproject.toml does not exist yet
+   ```
+
+   Make them yourself, as shown. The worktree option of the agent tool may start from another branch.
+3. Start all implementers of the wave in one message, each with its `model`, its brief, the path of `$T`, and its working copy as the only repository folder that it may change. They commit on their own branch.
+4. When an implementer reports, make the review package from `$BASE` to its branch and start its reviewer. Reviews may run at the same time too. Fixes go back to the same implementer, in the same working copy.
+5. When every task of the wave is approved, bring them into the library folder in the order of their numbers: `git cherry-pick $BASE..task-06`. Do not use `git merge`, because `AGENTS.md` forbids it. A conflict means that a task changed a file outside its list. Stop and find out which one.
+6. Run `uv sync` and `uv run pytest -n auto` in the library folder. When all tests pass, note the wave in the ledger and clean up: `git worktree remove .worktrees/task-06 && git branch -D task-06`.
+
+**Exceptions**
+
+- A wave with one task needs no working copy. The implementer works in the library folder.
+- Tasks 13 and 14 commit directly on aast's new branch.
+- If a `haiku` or `sonnet` implementer is blocked, or its review fails twice, give the task and the report to the next stronger model.
+- Wave 1 needs about 3 GB of disk space, because the old price files are still there.
+- Without subagents, do the tasks in the order of their numbers.
 
 ---
 
@@ -150,7 +224,7 @@ git commit -m "Record the results of the unchanged code"
 **Files:**
 - Create: `tools/port.py`, `tests/tools/test_port.py`, `src/systrade/**`, `tests/data/settings/order_simulator.yaml`, `tests/data/settings/simplesystemconfig.yaml`
 - Move: `docs/superpowers/specs/2026-12-31-library-refactor-module-map.csv` to `tools/module_map.csv`, and correct the link in the spec
-- Replace: `pyproject.toml`, `README.md` (one sentence for now, task 11 writes it)
+- Replace: `pyproject.toml`, `README.md` (one sentence for now, task 12 writes it)
 - Delete: the old tree (step 6)
 
 **Interfaces:**
@@ -243,6 +317,7 @@ dev = ["pytest>=9,<10", "pytest-xdist", "ruff>=0.16,<0.17"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "--import-mode=importlib"
 
 [tool.ruff]
 line-length = 88
@@ -335,7 +410,7 @@ def test_no_import_breaks_the_rule():
 
 **Files:**
 - Create: `tests/test_recorded.py`, `tests/core/test_dateutils.py`, `tests/core/test_frequency.py`, `tests/core/test_pdutils.py`, `tests/quant/test_mean_estimator.py`, `tests/quant/test_returns.py`, `tests/quant/test_vol.py`, `tests/backtest/test_mp_optimise.py`, `tests/backtest/test_forecasts.py`, `tests/backtest/test_examples.py`
-- Modify: three files under `src/systrade/` (step 3)
+- Modify: `pyproject.toml`, `src/systrade/config/configdata.py` (one doctest), `src/systrade/backtest/accounts/order_simulator/pandl_order_simulator.py`, `src/systrade/backtest/accounts/pandl_calculators/pandl_calculation.py`, `src/systrade/quant/returns.py`
 
 **Interfaces:**
 - Consumes: `tools.series.series`, `tools.series.curve`, `tests.sample.sample_data`
@@ -389,7 +464,7 @@ Add `test_length_in_months`: for `ch15_fixed`, `system.accounts.pandl_for_instru
 | `syscore/tests/test_algos.py`, as `tests/quant/test_vol.py`: only `test_robust_vol_calc_min_period` and `test_robust_vol_calc_min_value` | Convert their two small CSV files to Parquet, into `tests/data/volatility/` |
 | `tests/test_examples.py` | Use `sample_data()`. Change `SP500` to `SP500_micro`. Read `simplesystemconfig.yaml` from `tests/data/settings`. Delete the three tests whose names start with `test_prebaked`. Add `start_date="2022-01-01"` to the settings in `test_simple_system_risk_overlay` (17 seconds, not 4 minutes). Remove the `slow` marks. |
 
-Upstream also has 35 doctests in the modules that moved. Run them too: add `src/systrade/core/pandas`, `src/systrade/quant/optimisation`, `src/systrade/config` and `src/systrade/domain/trading` to `testpaths`, and set `addopts = "--doctest-modules"` and `doctest_optionflags = ["ELLIPSIS", "NUMBER", "NORMALIZE_WHITESPACE"]`. One of them, in `Config.__init__`, names `exampleconfig.yaml`, which is gone. Let it use `systrade.backtest.prebuilt.futures_chapter15.futuresconfig.yaml`.
+Upstream also has 35 doctests in the modules that moved. Run them too: add `src/systrade/core/pandas`, `src/systrade/quant/optimisation`, `src/systrade/config` and `src/systrade/domain/trading` to `testpaths`, and set `addopts = "--import-mode=importlib --doctest-modules"` and `doctest_optionflags = ["ELLIPSIS", "NUMBER", "NORMALIZE_WHITESPACE"]`. One of them, in `Config.__init__`, names `exampleconfig.yaml` twice, which is gone. Let it use `systrade.backtest.prebuilt.futures_chapter15.futuresconfig.yaml`, and change the first expected line to `Config with elements: ... trading_rules`.
 
 - [ ] **Step 6: Run everything on both versions.** `uv run --python 3.12 pytest -n auto`, then the same with `3.15`. Expected: PASS. *Measured:* 28 tests and 35 doctests come from upstream.
 - [ ] **Step 7: Commit**, with the message `Prove that the moved code gives the recorded results`.
@@ -669,15 +744,14 @@ SETTINGS = {
 
 ---
 
-### Task 11: Public names, README and agent guide
+### Task 11: Public names
 
 **Files:**
-- Modify: `README.md`, `AGENTS.md`, and the `__init__.py` files of `systrade.quant`, `systrade.rules`, `systrade.futures`, `systrade.domain`, `systrade.storage`, `systrade.config` and `systrade.backtest`
-- Create: `.github/workflows/test.yml`
-- Test: `tests/test_readme.py`
+- Modify: `src/systrade/quant/__init__.py`, `src/systrade/rules/__init__.py`, `src/systrade/futures/__init__.py`, `src/systrade/domain/__init__.py`, `src/systrade/storage/__init__.py`, `src/systrade/config/__init__.py`, `src/systrade/backtest/__init__.py`
+- Test: `tests/test_public_names.py`
 
 **Interfaces:**
-- Produces these public names. Only they are promised to stay stable.
+- Produces these public names, and `__all__` in each of the seven packages. Only they are promised to stay stable.
 
 | Import from | Names |
 |---|---|
@@ -689,19 +763,37 @@ SETTINGS = {
 | `systrade.config` | `load_settings`, `SettingsError` |
 | `systrade.backtest` | `MemoryData`, `Instrument`, `futures_data`, `standard_system`, `dynamic_system`, `profit_and_loss` |
 
-- [ ] **Step 1: Write the failing test.** `tests/test_readme.py` runs every `python` block of `README.md` in order in one namespace, with `tests/data` as the current folder. A second test checks that the table of names in the README equals the `__all__` of the seven packages. Some rule modules have the same name as their function, so check that `from systrade.rules import breakout` gives the function and that `resolve_function("systrade.rules.breakout.breakout")` still works.
+- [ ] **Step 1: Write the failing test.** `tests/test_public_names.py` holds the table as a dictionary and checks that it equals the `__all__` of each package, and that every name can be imported. Some rule modules have the same name as their function, so also check that `from systrade.rules import breakout` gives the function, and that `resolve_function("systrade.rules.breakout.breakout")` still works.
+- [ ] **Step 2: Run it.** Expected: FAIL.
+- [ ] **Step 3: Add the imports and `__all__`** to the seven `__init__.py` files.
+- [ ] **Step 4: Run all tests.** Expected: PASS. `tests/test_package.py` still finds no heavy library, and `tests/test_layers.py` no broken rule.
+- [ ] **Step 5: Commit**, with the message `Choose the public names`.
+
+---
+
+### Task 12: README, agent guide and checks on GitHub
+
+**Files:**
+- Modify: `README.md`, `AGENTS.md`
+- Create: `.github/workflows/test.yml`
+- Test: `tests/test_readme.py`
+
+**Interfaces:**
+- Consumes: the public names of task 11, and the commands of tasks 5 and 7
+
+- [ ] **Step 1: Write the failing test.** `tests/test_readme.py` runs every `python` block of `README.md` in order in one namespace, with `tests/data` as the current folder. A second test checks that the table of names in the README equals the `__all__` of the seven packages.
 - [ ] **Step 2: Run it.** Expected: FAIL.
 - [ ] **Step 3: Write the README:** what the library is; installation; the three examples of section 4.5 of the spec, made runnable (own prices, own rule, futures from `prices/`); the command that converts CSV prices; the table of names; where the code comes from (Robert Carver and the pysystemtrade contributors, GPL-3.0); "not investment advice".
 - [ ] **Step 4: Rewrite `AGENTS.md`** for the new layout: commands, the import rule, the three rules of section 4.2 of the spec, recorded results, how to follow upstream with `tools/port.py`. Keep the section "AI Workflow Restraints & Prohibitions" word for word.
 - [ ] **Step 5: Write the workflow.** On push and by hand, on Python 3.12 and 3.15: `uv sync`, `uv run ruff format --check .`, `uv run ruff check .`, `uv run pytest -n auto`.
 - [ ] **Step 6: Run everything and build.** `uv run ruff format --check . && uv run ruff check . && uv run pytest -n auto`, on both Python versions, then `uv build --wheel`. Expected: PASS. The wheel has one top-level package, `systrade`, and exactly three `.csv` files. Its trial version had 316 KB.
-- [ ] **Step 7: Commit**, with the message `Document the public names`.
+- [ ] **Step 7: Commit**, with the message `Document the library`.
 
 ---
 
-### Task 12: First user, aast: the numbers
+### Task 13: First user, aast: the numbers
 
-**Files** (in `/home/septem9907/Documents/Projects/quantdev/aast`)**:**
+**Files** (in the folder `aast`)**:**
 - Create: `system/pyproject.toml`, `system/uv.lock`, `system/conftest.py`, `system/chapter14.py`, `system/tests/test_numbers.py`
 
 **Interfaces:**
@@ -713,7 +805,7 @@ SETTINGS = {
 
 ```toml
 [tool.uv.sources]
-systrade = { path = "../../pysystemtrade/.claude/worktrees/feature-library-refactor", editable = true }
+systrade = { path = "../../systrade", editable = true }
 ```
 
 `system/conftest.py` puts `../book` on `sys.path`.
@@ -737,14 +829,14 @@ systrade = { path = "../../pysystemtrade/.claude/worktrees/feature-library-refac
 
 ---
 
-### Task 13: First user, aast: the system
+### Task 14: First user, aast: the system
 
-**Files** (in `aast`)**:**
+**Files** (in the folder `aast`)**:**
 - Create: `system/backtest.py`, `system/README.md`, `system/tests/test_backtest.py`
 - Modify: `README.md` (one row in the table "What else is here")
 
 **Interfaces:**
-- Consumes: `positions` (task 12), `standard_system`, `MemoryData`, `Instrument`
+- Consumes: `positions` (task 13), `standard_system`, `MemoryData`, `Instrument`
 - Produces: `run(prices: pd.DataFrame, cost: float = 0.0005) -> pd.DataFrame`, one row per market and one row `portfolio`, with the columns `sharpe`, `yearly risk` and `yearly costs`
 - Produces: the command `uv run python backtest.py [PRICES.parquet]`
 
@@ -760,6 +852,6 @@ systrade = { path = "../../pysystemtrade/.claude/worktrees/feature-library-refac
 ## Finished when
 
 - `uv run pytest -n auto` passes on Python 3.12 and 3.15 in the library, and `uv run pytest` passes in `aast/system`.
-- `git -C /home/septem9907/Documents/Projects/quantdev/pysystemtrade status --short` still shows only the owner's own three changes (`.gitignore`, `CLAUDE.md`, `requirements.txt`), and that folder is still on `develop`.
+- The folder `pysystemtrade` has the same branch and the same `git status` as before you started. No `task-` branch and no folder in `.worktrees` is left.
 - Nothing was pushed or merged.
 - The report to the owner says what differs from this plan and why. The next step is the plan for milestone 2, the live half. It starts by recording how today's order flow behaves.

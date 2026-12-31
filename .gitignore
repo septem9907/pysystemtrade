@@ -28,3 +28,6 @@ venv/
 
 # libreoffice
 .~lock.*
+
+# working copies for parallel tasks
+.worktrees/

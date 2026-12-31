@@ -327,8 +327,9 @@ Each milestone gets its own development plan, written when the one before it is 
 
 ## 9. How we work
 
-- **Branches.** All work is on the new branch `feature-library-refactor`, in its own folder, `.claude/worktrees/feature-library-refactor`. The main folder stays on `develop`, because other projects read from it. aast gets its own new branch.
-- **Your repository's rules.** `AGENTS.md` forbids AI agents to push, merge, or open pull requests here. Agents commit on the new branch. Pushing is your step.
+- **Branches.** All work is on the new branch `feature-library-refactor`, in its own folder, `systrade`, next to `pysystemtrade`. The folder `pysystemtrade` itself does not change, because other projects read from it. aast gets its own new branch. The development plan has the commands for a new computer.
+- **Agents.** Independent tasks run in parallel, each in its own working copy. `opus` takes the difficult tasks, `sonnet` and `haiku` the easier ones, and every task is reviewed by another agent. The development plan says which task gets which model.
+- **Your repository's rules.** `AGENTS.md` forbids AI agents to push, merge, or open pull requests here. Agents commit on the new branch. They push only when you ask for it.
 - **Licence.** pysystemtrade is GPL-3.0, so this library is too. This matters if you share your trading system with others, not if you only use it yourself.
 - **My own calls, which you can change:** the name `systrade`, pandas 3.1 or newer, Python 3.12 or newer, text for the five small tables, and normal Python class names in *new* code although `AGENTS.md` prefers `mixedCase`.
 - **Installing.** aast uses the library from the folder on your disk. This repository's history is 931 MB, so if you want to install from GitHub later, a small new repository is better.
